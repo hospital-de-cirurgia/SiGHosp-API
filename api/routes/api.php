@@ -1,0 +1,23 @@
+<?php
+
+use App\Http\Controllers\Api\V1\Auth\ForgotPasswordController;
+use App\Http\Controllers\Api\V1\Auth\LoginController;
+use App\Http\Controllers\Api\V1\Auth\LogoutController;
+use App\Http\Controllers\Api\V1\Auth\ResetPasswordController;
+use App\Http\Controllers\Api\V1\Auth\ValidateResetTokenController;
+use App\Http\Controllers\Api\V1\MeController;
+use App\Http\Controllers\Api\V1\ModuleController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1')->group(function () {
+    Route::post('/auth/login', LoginController::class)->middleware('throttle:login');
+    Route::post('/auth/forgot-password', ForgotPasswordController::class)->middleware('throttle:5,1');
+    Route::post('/auth/validate-reset-token', ValidateResetTokenController::class)->middleware('throttle:20,1');
+    Route::post('/auth/reset-password', ResetPasswordController::class)->middleware('throttle:5,1');
+
+    Route::middleware(['auth:sanctum'])->group(function () {
+        Route::get('/me', MeController::class);
+        Route::get('/modules', ModuleController::class);
+        Route::post('/logout', LogoutController::class);
+    });
+});

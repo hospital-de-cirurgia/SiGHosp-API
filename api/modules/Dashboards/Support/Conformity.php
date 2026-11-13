@@ -1,0 +1,252 @@
+<?php
+
+namespace Modules\Dashboards\Support;
+
+use Carbon\CarbonInterface;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+use Modules\Formularios\Models\Question;
+use Modules\Formularios\Models\QuestionOption;
+
+/**
+ * Consultas de conformidade compartilhadas pelas abas: metas (grupos de perguntas)
+ * e contagens Conforme / Não conforme / N/A.
+ *
+ * O total geral (KPI da aba Geral) soma **todas** as respostas dos formulários nativos
+ * (vínculo sem `goal`), inclusive risco e itens fora de Meta — alinhado ao BI NSP.
+ * O padrão `/^meta\b/i` vale só para o desdobramento por meta.
+ */
+final class Conformity
+{
+    private const CHOICE_TYPES = ['select', 'radio'];
+
+    /**
+     * Perguntas que no formulário ficam em outro bloco (ex.: portão de risco), mas no BI
+     * institucional entram na meta indicada. Espelha o legado (grupo Meta 3 = 3.1–3.8).
+     *
+     * @var array<int, string>
+     */
+    private const SCORE_AS = [
+        241 => 'Meta 3', // 3.4 alergia — placa
+        242 => 'Meta 3', // 3.5 alergia — pulseira
+        243 => 'Meta 3', // 3.6 alergia — PEP
+    ];
+
+    /**
+     * Metas dos formulários do dashboard, unidas pela chave ("meta 1") e em ordem natural.
+     * Um vínculo com `goal` faz as perguntas de conformidade daquele formulário contarem
+     * como essa meta (ex.: "Meta 5 - Higiene das Mãos" vindo da auditoria do SCIH).
+     * Só entram perguntas que tenham ao menos uma opção classificada (SIM/NÃO/N/A ou
+     * rótulos equivalentes da higiene) — categoria profissional e indicação ficam de fora.
+     * Metas satélite (`in_overall=false`) aparecem na listagem mas não somam no total geral.
+     *
+     * @param  array<int, array{form_id: int, goal: string|null}>  $sources
+     * @return array{0: array<string, array{key: string, short: string, name: string, questions: int, in_overall: bool}>, 1: array<int, string>}
+     */
+    public static function goals(array $sources, string $pattern): array
+    {
+        $mapped = [];
+        foreach ($sources as $source) {
+            if ($source['goal']) {
+                $mapped[$source['form_id']] = $source['goal'];
+            }
+        }
+
+        $questions = Question::withTrashed()
+            ->whereIn('form_id', array_column($sources, 'form_id'))
+            ->whereIn('input_type', self::CHOICE_TYPES)
+            ->orderBy('position')
+            ->orderBy('id')
+            ->get(['id', 'form_id', 'group_name', 'group_name_slim']);
+
+        $scorable = self::scorableQuestionIds($questions->pluck('id')->all());
+
+        $goals = [];
+        $groupOf = [];
+        foreach ($questions as $question) {
+            if (! isset($scorable[(int) $question->id])) {
+                continue;
+            }
+            $label = $mapped[(int) $question->form_id] ?? null;
+            $scoreAs = self::SCORE_AS[(int) $question->id] ?? null;
+            if ($scoreAs !== null) {
+                // Mantém o bloco de risco no formulário; no painel conta como a meta do BI.
+                $short = self::tidy($scoreAs);
+                $name = $short;
+                $label = null;
+            } else {
+                $name = self::tidy((string) ($label ?? ($question->group_name ?: $question->group_name_slim)));
+                $short = self::tidy((string) ($label ? preg_split('/\s+-\s+/u', $label)[0] : ($question->group_name_slim ?: $question->group_name)));
+            }
+            if ($short === '' || @preg_match($pattern, $short) !== 1) {
+                continue;
+            }
+            $key = mb_strtolower($short);
+            $groupOf[$question->id] = $key;
+            $goals[$key] ??= ['key' => $key, 'short' => $short, 'name' => $name, 'questions' => 0, 'in_overall' => false];
+            // Se a meta nasceu só pelo SCORE_AS, troca o nome curto pelo título completo da pergunta nativa.
+            if ($scoreAs === null && $goals[$key]['name'] === $short && $name !== $short) {
+                $goals[$key]['name'] = $name;
+            }
+            $goals[$key]['questions']++;
+            // Basta uma pergunta "nativa" (formulário sem goal no vínculo) para a meta entrar no total.
+            if ($label === null) {
+                $goals[$key]['in_overall'] = true;
+            }
+        }
+
+        uksort($goals, 'strnatcasecmp');
+
+        return [$goals, $groupOf];
+    }
+
+    /**
+     * Perguntas que têm pelo menos uma opção com rótulo de conformidade conhecido.
+     *
+     * @param  array<int, int>  $questionIds
+     * @return array<int, true>
+     */
+    private static function scorableQuestionIds(array $questionIds): array
+    {
+        if ($questionIds === []) {
+            return [];
+        }
+
+        $tones = array_fill_keys(array_map(fn (string $label) => mb_strtoupper(trim($label)), AnswerTone::all()), true);
+        $scorable = [];
+        QuestionOption::query()
+            ->whereIn('question_id', $questionIds)
+            ->get(['question_id', 'label'])
+            ->each(function ($option) use (&$scorable, $tones) {
+                $label = mb_strtoupper(trim((string) $option->label));
+                if ($label !== '' && isset($tones[$label])) {
+                    $scorable[(int) $option->question_id] = true;
+                }
+            });
+
+        return $scorable;
+    }
+
+    /**
+     * IDs dos formulários cujas metas entram no total geral (vínculo sem `goal` explícito).
+     *
+     * @param  array<int, array{form_id: int, goal: string|null}>  $sources
+     * @return array<int, int>
+     */
+    public static function overallFormIds(array $sources): array
+    {
+        return array_values(array_map(
+            fn (array $source) => $source['form_id'],
+            array_filter($sources, fn (array $source) => $source['goal'] === null),
+        ));
+    }
+
+    /**
+     * @param  array<int, int>  $formIds
+     */
+    public static function evaluations(array $formIds, CarbonInterface $from, CarbonInterface $to): Builder
+    {
+        // TEMP teste: inclui salvas mesmo sem confirmed_at (pendentes entram nos indicadores).
+        return DB::table('evaluations')
+            ->whereIn('evaluations.form_id', $formIds)
+            ->where('evaluations.status', 'saved')
+            ->whereNull('evaluations.deleted_at')
+            ->whereBetween('evaluations.created_at', [$from, $to]);
+    }
+
+    /**
+     * Respostas das perguntas informadas já com `yes`, `no` e `na` somados; o chamador agrupa.
+     *
+     * @param  array<int, int>  $formIds
+     * @param  array<int, int>  $questionIds
+     * @param  array<int, string>  $columns  colunas extras (devem estar no groupBy)
+     */
+    public static function answers(array $formIds, array $questionIds, CarbonInterface $from, CarbonInterface $to, array $columns): Builder
+    {
+        return self::answerRollup($formIds, $from, $to, $columns)
+            ->whereIn('answers.question_id', $questionIds);
+    }
+
+    /**
+     * Todas as respostas dos formulários (sem filtro de pergunta), com `yes`/`no`/`na`.
+     * Usado no total geral do BI (forms nativos 1+28, inclusive risco e fora de Meta).
+     *
+     * @param  array<int, int>  $formIds
+     * @param  array<int, string>  $columns  colunas extras (devem estar no groupBy)
+     * @param  array<int, int>|null  $sectorIds  null = todos os setores
+     */
+    public static function answerRollup(array $formIds, CarbonInterface $from, CarbonInterface $to, array $columns = [], ?array $sectorIds = null): Builder
+    {
+        $yes = AnswerTone::countSql('yes');
+        $no = AnswerTone::countSql('no');
+        $na = AnswerTone::countSql('na');
+
+        $select = $columns === []
+            ? "{$yes} AS yes, {$no} AS no, {$na} AS na"
+            : implode(', ', $columns).", {$yes} AS yes, {$no} AS no, {$na} AS na";
+
+        $query = self::evaluations($formIds, $from, $to)
+            ->join('answers', 'answers.evaluation_id', '=', 'evaluations.id')
+            ->selectRaw($select);
+
+        if ($sectorIds !== null) {
+            $query->whereIn('evaluations.sector_id', $sectorIds);
+        }
+
+        return $query;
+    }
+
+    /**
+     * Totais de conformidade no período (todas as respostas dos formulários).
+     *
+     * @param  array<int, int>  $formIds
+     * @param  array<int, int>|null  $sectorIds
+     * @return array{yes: int, no: int, na: int, rate: float|null}
+     */
+    public static function totals(array $formIds, CarbonInterface $from, CarbonInterface $to, ?array $sectorIds = null): array
+    {
+        if ($formIds === [] || ($sectorIds !== null && $sectorIds === [])) {
+            return self::withRate(self::EMPTY);
+        }
+
+        $row = self::answerRollup($formIds, $from, $to, [], $sectorIds)->first();
+
+        return self::withRate([
+            'yes' => (int) ($row->yes ?? 0),
+            'no' => (int) ($row->no ?? 0),
+            'na' => (int) ($row->na ?? 0),
+        ]);
+    }
+
+    /**
+     * @param  array{yes: int, no: int, na: int}  $cell
+     * @return array{yes: int, no: int, na: int, rate: float|null}
+     */
+    public static function withRate(array $cell): array
+    {
+        return [...$cell, 'rate' => AnswerTone::rate($cell['yes'], $cell['no'])];
+    }
+
+    /**
+     * @return array{yes: int, no: int, na: int}
+     */
+    public static function add(array $carry, object|array $row): array
+    {
+        $row = (array) $row;
+
+        return [
+            'yes' => $carry['yes'] + (int) $row['yes'],
+            'no' => $carry['no'] + (int) $row['no'],
+            'na' => $carry['na'] + (int) $row['na'],
+        ];
+    }
+
+    public const EMPTY = ['yes' => 0, 'no' => 0, 'na' => 0];
+
+    private static function tidy(string $label): string
+    {
+        $label = trim((string) preg_replace('/\s+/u', ' ', $label));
+
+        return (string) preg_replace('/^META\b/u', 'Meta', $label);
+    }
+}

@@ -1,0 +1,25 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1\Auth;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\LoginRequest;
+use App\Http\Resources\UserResource;
+use App\Service\V1\Auth\LoginService;
+
+class LoginController extends Controller
+{
+    public function __invoke(LoginRequest $request, LoginService $login)
+    {
+        $result = $login->handle($request->string('username')->toString(), $request->string('password')->toString());
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Login realizado.',
+            'data' => [
+                'token' => $result['token'],
+                'user' => new UserResource($result['user']),
+            ],
+        ]);
+    }
+}
