@@ -5,8 +5,8 @@ namespace Modules\Dashboards\Support;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * Versão do cache das abas. Sobe quando uma avaliação é gravada, para o mês
- * fechado não ficar velho e o mês corrente cair na hora.
+ * Versão do cache das abas (Redis/database). Sobe quando uma avaliação é
+ * gravada: a próxima leitura recalcula. Refresh manual usa ?fresh=1.
  */
 final class DashboardCache
 {

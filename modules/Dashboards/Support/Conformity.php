@@ -101,6 +101,39 @@ final class Conformity
     }
 
     /**
+     * Tira metas que batem com o padrão (ex.: Meta 4 na aba Alas) e devolve as perguntas excluídas.
+     *
+     * @param  array<string, array{key: string, short: string, name: string, questions: int, in_overall: bool}>  $goals
+     * @param  array<int, string>  $groupOf
+     * @return array{0: array<string, array{key: string, short: string, name: string, questions: int, in_overall: bool}>, 1: array<int, string>, 2: array<int, int>}
+     */
+    public static function dropGoals(array $goals, array $groupOf, mixed $pattern): array
+    {
+        $pattern = is_string($pattern) ? trim($pattern) : '';
+        if ($pattern === '') {
+            return [$goals, $groupOf, []];
+        }
+
+        $excluded = [];
+        foreach ($groupOf as $questionId => $key) {
+            $short = (string) ($goals[$key]['short'] ?? $key);
+            if (@preg_match($pattern, $short) === 1 || @preg_match($pattern, (string) $key) === 1) {
+                $excluded[] = (int) $questionId;
+                unset($groupOf[$questionId]);
+            }
+        }
+
+        foreach (array_keys($goals) as $key) {
+            $short = (string) ($goals[$key]['short'] ?? $key);
+            if (@preg_match($pattern, $short) === 1 || @preg_match($pattern, (string) $key) === 1) {
+                unset($goals[$key]);
+            }
+        }
+
+        return [$goals, $groupOf, $excluded];
+    }
+
+    /**
      * Perguntas que têm pelo menos uma opção com rótulo de conformidade conhecido.
      *
      * @param  array<int, int>  $questionIds

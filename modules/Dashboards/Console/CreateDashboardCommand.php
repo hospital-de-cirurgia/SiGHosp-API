@@ -42,7 +42,12 @@ class CreateDashboardCommand extends Command
             $dashboard->tabs()->firstOrCreate(['key' => 'alas'], [
                 'name' => 'Alas',
                 'type' => SectorHistoryTab::TYPE,
-                'config' => ['group_pattern' => '/^meta\b/i', 'sector_pattern' => '/^ALA\b/i', 'months' => 6],
+                'config' => [
+                    'group_pattern' => '/^meta\b/i',
+                    'exclude_pattern' => '/^meta\s*4\b/iu',
+                    'sector_pattern' => '/^ALA\b/i',
+                    'months' => 6,
+                ],
                 'position' => 1,
             ]);
             $dashboard->tabs()->firstOrCreate(['key' => 'ccg-cc'], [

@@ -37,6 +37,7 @@ final class SectorHistoryTab implements TabType
         $formIds = $scope['formIds'];
         $overallFormIds = $scope['overallFormIds'];
         [$goals, $groupOf] = Conformity::goals($sources, (string) $tab->option('group_pattern', '/^meta\b/i'));
+        [$goals, $groupOf, $excludedQuestions] = Conformity::dropGoals($goals, $groupOf, $tab->option('exclude_pattern'));
         $sectors = TabScope::sectors($dashboard, $tab, $formIds);
 
         $sectorId = isset($filters['sector_id']) && $sectors->has((int) $filters['sector_id']) ? (int) $filters['sector_id'] : null;
@@ -55,7 +56,11 @@ final class SectorHistoryTab implements TabType
         $month = "DATE_FORMAT(CONVERT_TZ(evaluations.created_at, '+00:00', '".self::LOCAL_OFFSET."'), '%Y-%m')";
         if ($scopeIds !== []) {
             if ($overallFormIds !== []) {
-                Conformity::answerRollup($overallFormIds, $utc($historyStart), $utc($refEnd), ["{$month} AS ym"], $scopeIds)
+                $rollup = Conformity::answerRollup($overallFormIds, $utc($historyStart), $utc($refEnd), ["{$month} AS ym"], $scopeIds);
+                if ($excludedQuestions !== []) {
+                    $rollup->whereNotIn('answers.question_id', $excludedQuestions);
+                }
+                $rollup
                     ->groupByRaw($month)
                     ->get()
                     ->each(function ($row) use (&$byMonth) {
@@ -105,7 +110,9 @@ final class SectorHistoryTab implements TabType
         return [
             'month' => $refStart->format('Y-m'),
             'months' => $months,
-            'sectors' => $sectors->map(fn ($name, $id) => ['id' => (int) $id, 'name' => (string) $name])->values(),
+            // ->all(): array puro. Collection dentro do Cache::remember vira
+            // __PHP_Incomplete_Class no JSON e o app quebra em sectors.map.
+            'sectors' => $sectors->map(fn ($name, $id) => ['id' => (int) $id, 'name' => (string) $name])->values()->all(),
             'goals' => array_values(array_map(fn (array $goal) => [
                 'key' => $goal['key'],
                 'short' => $goal['short'],

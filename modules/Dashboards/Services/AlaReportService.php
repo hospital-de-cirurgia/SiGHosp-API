@@ -88,6 +88,7 @@ class AlaReportService
         $formIds = $scope['formIds'];
         $overallFormIds = $scope['overallFormIds'];
         [$goals, $groupOf] = Conformity::goals($sources, (string) $tab->option('group_pattern', '/^meta\b/i'));
+        [$goals, $groupOf, $excludedQuestions] = Conformity::dropGoals($goals, $groupOf, $tab->option('exclude_pattern'));
         $sectors = TabScope::sectors($dashboard, $tab, $formIds);
 
         if ($sectorId !== null && $sectors->has($sectorId)) {
@@ -110,10 +111,14 @@ class AlaReportService
         // Histórico do PDF = todas as respostas dos forms nativos (mesmo critério do KPI Geral).
         if ($scopeIds !== [] && $overallFormIds !== []) {
             $monthExpr = "DATE_FORMAT(CONVERT_TZ(evaluations.created_at, '+00:00', '".self::LOCAL_OFFSET."'), '%Y-%m')";
-            Conformity::answerRollup($overallFormIds, $utc($historyStart), $utc($refEnd), [
+            $rollup = Conformity::answerRollup($overallFormIds, $utc($historyStart), $utc($refEnd), [
                 'evaluations.sector_id',
                 "{$monthExpr} AS ym",
-            ], $scopeIds)
+            ], $scopeIds);
+            if ($excludedQuestions !== []) {
+                $rollup->whereNotIn('answers.question_id', $excludedQuestions);
+            }
+            $rollup
                 ->groupByRaw('evaluations.sector_id, '.$monthExpr)
                 ->get()
                 ->each(function ($row) use (&$byMonth) {

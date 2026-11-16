@@ -17,6 +17,9 @@ class DashboardService
 {
     private const LOCAL_TZ = 'America/Sao_Paulo';
 
+    /** Validade pelo DashboardCache::generation(); TTL só evita chave eterna no Redis. */
+    private const TAB_TTL_SECONDS = 86400;
+
     public function __construct(private readonly TabRegistry $tabs) {}
 
     /**
@@ -62,7 +65,6 @@ class DashboardService
         }
 
         $sector = (string) $request->query('sector_id', '');
-        $closed = $to->lt(CarbonImmutable::now(self::LOCAL_TZ)->startOfMonth()->utc());
         $cacheKey = implode('.', [
             'dash.tab',
             DashboardCache::generation(),
@@ -73,7 +75,16 @@ class DashboardService
             $sector,
         ]);
 
-        return Cache::remember($cacheKey, $closed ? 86400 : 20, $build);
+        // Ícone / pull-to-refresh: recalcula e regrava (não devolve o TTL velho).
+        if ($request->boolean('fresh')) {
+            Cache::forget($cacheKey);
+            $payload = $build();
+            Cache::put($cacheKey, $payload, self::TAB_TTL_SECONDS);
+
+            return $payload;
+        }
+
+        return Cache::remember($cacheKey, self::TAB_TTL_SECONDS, $build);
     }
 
     public function resolveTab(Dashboard $dashboard, string $key): DashboardTab

@@ -30,7 +30,12 @@ class FormPolicy
 
     public function update(User $user, Form $form): bool
     {
-        return $user->hasPermission(Permissions::FORMULARIOS_FORMS_MANAGE);
+        if ($user->hasPermission(Permissions::FORMULARIOS_FORMS_MANAGE)) {
+            return true;
+        }
+
+        return $user->hasPermission(Permissions::FORMULARIOS_FORMS_VIEW)
+            && $form->isVisibleTo($user);
     }
 
     public function delete(User $user, Form $form): bool

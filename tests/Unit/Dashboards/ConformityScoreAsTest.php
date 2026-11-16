@@ -11,6 +11,22 @@ class ConformityScoreAsTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_drop_goals_removes_meta_4_and_keeps_the_other_metas(): void
+    {
+        $goals = [
+            'meta 3' => ['key' => 'meta 3', 'short' => 'Meta 3', 'name' => 'Meta 3', 'questions' => 2, 'in_overall' => true],
+            'meta 4' => ['key' => 'meta 4', 'short' => 'Meta 4', 'name' => 'Meta 4 - Cirurgia Segura', 'questions' => 12, 'in_overall' => true],
+        ];
+        $groupOf = [10 => 'meta 3', 11 => 'meta 3', 40 => 'meta 4', 41 => 'meta 4'];
+
+        [$kept, $questions, $excluded] = Conformity::dropGoals($goals, $groupOf, '/^meta\s*4\b/iu');
+
+        $this->assertArrayHasKey('meta 3', $kept);
+        $this->assertArrayNotHasKey('meta 4', $kept);
+        $this->assertSame(['meta 3', 'meta 3'], array_values($questions));
+        $this->assertEqualsCanonicalizing([40, 41], $excluded);
+    }
+
     public function test_allergy_items_in_risk_block_score_as_meta_3(): void
     {
         $now = now();
