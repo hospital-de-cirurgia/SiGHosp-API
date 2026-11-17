@@ -18,7 +18,8 @@ class LoginController extends Controller
             'message' => 'Login realizado.',
             'data' => [
                 'token' => $result['token'],
-                'user' => new UserResource($result['user']),
+                // resolve() evita envelope `{ data: ... }` aninhado dentro de data.user
+                'user' => (new UserResource($result['user']))->resolve(),
             ],
         ]);
     }
