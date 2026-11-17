@@ -282,11 +282,9 @@ class FormService
             ? (array) $data['identification_fields']
             : $this->fieldsFromLegacyModes((array) ($data['identification'] ?? []));
 
-        $existingIds = $form->identificationFieldDefs()->pluck('id')->all();
-        if ($existingIds !== []) {
-            EvaluationIdentificationValue::query()->whereIn('field_id', $existingIds)->delete();
-            $form->identificationFieldDefs()->whereIn('id', $existingIds)->delete();
-        }
+        $existing = $form->identificationFieldDefs()->get()->keyBy('id');
+        $existingByKey = $existing->keyBy('key');
+        $kept = [];
 
         $usedKeys = [];
         foreach (array_values($items) as $index => $item) {
@@ -346,7 +344,7 @@ class FormService
 
             $optionIds = array_values(array_filter(array_map('intval', (array) ($item['option_ids'] ?? [])), fn ($id) => $id > 0));
 
-            $form->identificationFieldDefs()->create([
+            $attributes = [
                 'key' => $key,
                 'label' => $label,
                 'input_type' => $inputType,
@@ -359,7 +357,34 @@ class FormService
                 'option_ids' => $optionIds !== [] ? $optionIds : null,
                 'options' => $options !== [] ? $options : null,
                 'maps_to' => $mapsTo,
-            ]);
+            ];
+
+            $requestedId = isset($item['id']) ? (int) $item['id'] : 0;
+            $field = $requestedId > 0 ? $existing->get($requestedId) : null;
+            if (! $field) {
+                $field = $existingByKey->get($key);
+            }
+            if ($field && isset($kept[$field->id])) {
+                $field = null;
+            }
+
+            if ($field) {
+                $previousKey = $field->key;
+                $field->update($attributes);
+                $kept[$field->id] = true;
+                $existingByKey->forget($previousKey);
+                $existingByKey->put($key, $field);
+            } else {
+                $created = $form->identificationFieldDefs()->create($attributes);
+                $kept[$created->id] = true;
+                $existingByKey->put($key, $created);
+            }
+        }
+
+        $removed = $existing->keys()->reject(fn ($id) => isset($kept[$id]))->values()->all();
+        if ($removed !== []) {
+            EvaluationIdentificationValue::query()->whereIn('field_id', $removed)->delete();
+            $form->identificationFieldDefs()->whereIn('id', $removed)->delete();
         }
 
         $form->unsetRelation('identificationFieldDefs');

@@ -179,10 +179,10 @@ final class Conformity
      */
     public static function evaluations(array $formIds, CarbonInterface $from, CarbonInterface $to): Builder
     {
-        // TEMP teste: inclui salvas mesmo sem confirmed_at (pendentes entram nos indicadores).
         return DB::table('evaluations')
             ->whereIn('evaluations.form_id', $formIds)
             ->where('evaluations.status', 'saved')
+            ->whereNotNull('evaluations.confirmed_at')
             ->whereNull('evaluations.deleted_at')
             ->whereBetween('evaluations.created_at', [$from, $to]);
     }

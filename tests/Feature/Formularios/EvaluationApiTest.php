@@ -80,6 +80,97 @@ class EvaluationApiTest extends TestCase
             ->assertJsonPath('data.saved', 0);
     }
 
+    public function test_custom_identification_fields_are_stored_and_returned(): void
+    {
+        $admin = $this->actingAsAdmin();
+        $form = $this->makeForm($admin);
+        $form->identificationFieldDefs()->create([
+            'key' => 'leito_paciente',
+            'label' => 'Leito',
+            'input_type' => 'text',
+            'required' => false,
+            'position' => 3,
+        ]);
+        $form->identificationFieldDefs()->create([
+            'key' => 'auditor_responsavel',
+            'label' => 'Avaliador',
+            'input_type' => 'text',
+            'required' => false,
+            'position' => 4,
+        ]);
+        $questionId = $form->questions()->firstOrFail()->id;
+
+        Sanctum::actingAs($admin);
+
+        $evaluationId = $this->postJson('/api/v1/formularios/evaluations', [
+            'form_id' => $form->id,
+            'status' => 'saved',
+            'identification' => [
+                'leito_paciente' => '12A',
+                'auditor_responsavel' => 'Cecilia Castro',
+            ],
+            'answers' => [
+                ['question_id' => $questionId, 'value' => 'SIM'],
+            ],
+        ])->assertCreated()->json('data.id');
+
+        $values = collect($this->getJson("/api/v1/formularios/evaluations/{$evaluationId}")->assertOk()->json('data.identification_values'));
+
+        $this->assertSame('12A', $values->firstWhere('key', 'leito_paciente')['value'] ?? null);
+        $this->assertSame('Cecilia Castro', $values->firstWhere('key', 'auditor_responsavel')['value'] ?? null);
+    }
+
+    public function test_draft_keeps_bed_and_auditor_when_the_form_is_saved(): void
+    {
+        $admin = $this->actingAsAdmin();
+        $form = $this->makeForm($admin);
+        $bed = $form->identificationFieldDefs()->create([
+            'key' => 'leito_paciente',
+            'label' => 'Leito',
+            'input_type' => 'text',
+            'required' => false,
+            'position' => 3,
+        ]);
+        $form->identificationFieldDefs()->create([
+            'key' => 'auditor_responsavel',
+            'label' => 'Avaliador',
+            'input_type' => 'text',
+            'required' => false,
+            'position' => 4,
+        ]);
+        $questionId = $form->questions()->firstOrFail()->id;
+
+        Sanctum::actingAs($admin);
+
+        $evaluationId = $this->postJson('/api/v1/formularios/evaluations', [
+            'form_id' => $form->id,
+            'status' => 'draft',
+            'attendance_number' => '523787',
+            'identification' => [
+                'leito_paciente' => 'G04',
+                'auditor_responsavel' => 'Thauan',
+            ],
+            'answers' => [
+                ['question_id' => $questionId, 'value' => 'SIM'],
+            ],
+        ])->assertCreated()->json('data.id');
+
+        $this->putJson("/api/v1/formularios/forms/{$form->id}", [
+            'name' => $form->name,
+            'active' => true,
+            'identification_fields' => [
+                ['key' => 'leito_paciente', 'label' => 'Leito do paciente', 'input_type' => 'text', 'required' => false],
+                ['key' => 'auditor_responsavel', 'label' => 'Avaliador', 'input_type' => 'text', 'required' => false],
+            ],
+        ])->assertOk();
+
+        $values = collect($this->getJson("/api/v1/formularios/evaluations/{$evaluationId}")->assertOk()->json('data.identification_values'));
+
+        $this->assertSame($bed->id, $values->firstWhere('key', 'leito_paciente')['field_id'] ?? null);
+        $this->assertSame('G04', $values->firstWhere('key', 'leito_paciente')['value'] ?? null);
+        $this->assertSame('Thauan', $values->firstWhere('key', 'auditor_responsavel')['value'] ?? null);
+    }
+
     public function test_draft_cannot_be_confirmed(): void
     {
         $admin = $this->actingAsAdmin();

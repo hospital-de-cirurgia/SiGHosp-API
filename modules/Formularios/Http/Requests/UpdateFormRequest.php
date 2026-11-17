@@ -24,6 +24,7 @@ class UpdateFormRequest extends FormRequest
             'identification' => ['sometimes', 'array'],
             'identification.*' => [Rule::in(Form::IDENTIFICATION_MODES)],
             'identification_fields' => ['sometimes', 'array'],
+            'identification_fields.*.id' => ['sometimes', 'integer'],
             'identification_fields.*.key' => ['nullable', 'string', 'max:64'],
             'identification_fields.*.label' => ['required', 'string', 'max:255'],
             'identification_fields.*.input_type' => ['required', Rule::in(['text', 'textarea', 'number', 'date', 'datetime', 'select'])],
