@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AppReleaseController;
 use App\Http\Controllers\Api\V1\Auth\ForgotPasswordController;
 use App\Http\Controllers\Api\V1\Auth\LoginController;
 use App\Http\Controllers\Api\V1\Auth\LogoutController;
@@ -10,6 +11,7 @@ use App\Http\Controllers\Api\V1\ModuleController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
+    Route::get('/app/release', AppReleaseController::class);
     Route::post('/auth/login', LoginController::class)->middleware('throttle:login');
     Route::post('/auth/forgot-password', ForgotPasswordController::class)->middleware('throttle:5,1');
     Route::post('/auth/validate-reset-token', ValidateResetTokenController::class)->middleware('throttle:20,1');
