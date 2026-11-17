@@ -59,7 +59,7 @@ class UpdateFormRequest extends FormRequest
             'visibility_rules.*.effect' => ['required', Rule::in(['hide', 'show_only'])],
             'visibility_rules.*.active' => ['sometimes', 'boolean'],
             'visibility_rules.*.question_ids' => ['required', 'array', 'min:1'],
-            'visibility_rules.*.question_ids.*' => ['integer', 'distinct'],
+            'visibility_rules.*.question_ids.*' => ['integer'],
         ];
     }
 }
