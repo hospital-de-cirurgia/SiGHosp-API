@@ -66,18 +66,19 @@ class DashboardService
             return $build();
         }
 
-        $sector = (string) $request->query('sector_id', '');
-        $prefix = match ($tab->type) {
-            IndicatorAnalysisTab::TYPE => 'dash.tab.indicators.v3',
-            ScihHygieneTab::TYPE => 'dash.tab.scih.v3',
-            default => 'dash.tab',
-        };
+        // O app envia sector_ids[]; sector_id singular ficou só por compatibilidade.
+        // Sem os IDs na chave, Alas/Análise/Auditoria devolviam o cache "todos os setores".
+        $sectorIds = array_values(array_unique(array_map('intval', (array) $request->query('sector_ids', []))));
+        sort($sectorIds);
+        $sector = $sectorIds === []
+            ? (string) $request->query('sector_id', '')
+            : implode(',', $sectorIds);
 
-        if ($tab->type === ScihHygieneTab::TYPE) {
-            $sectorIds = array_unique(array_map('intval', (array) $request->query('sector_ids', [])));
-            sort($sectorIds);
-            $sector = $sectorIds === [] ? $sector : implode(',', $sectorIds);
-        }
+        $prefix = match ($tab->type) {
+            IndicatorAnalysisTab::TYPE => 'dash.tab.indicators.v4',
+            ScihHygieneTab::TYPE => 'dash.tab.scih.v4',
+            default => 'dash.tab.v2',
+        };
 
         $cacheKey = implode('.', [
             $prefix,
