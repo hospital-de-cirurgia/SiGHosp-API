@@ -4,6 +4,7 @@ namespace Modules\Formularios\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Modules\Dashboards\Support\Conformity;
 use Modules\Formularios\Http\Requests\IndexEvaluationRequest;
 use Modules\Formularios\Http\Requests\ShowEvaluationRequest;
 use Modules\Formularios\Http\Requests\StoreEvaluationRequest;
@@ -63,6 +64,7 @@ class EvaluationController extends Controller
             'success' => true,
             'message' => 'Avaliação registrada.',
             'data' => new EvaluationResource($evaluation),
+            'meta' => ['conformity' => Conformity::forEvaluation($evaluation)],
         ], 201);
     }
 
@@ -77,6 +79,7 @@ class EvaluationController extends Controller
             'success' => true,
             'message' => 'Avaliação atualizada.',
             'data' => new EvaluationResource($evaluation),
+            'meta' => ['conformity' => Conformity::forEvaluation($evaluation)],
         ]);
     }
 
@@ -119,6 +122,7 @@ class EvaluationController extends Controller
             'success' => true,
             'message' => $evaluation->isConfirmed() ? 'Avaliação confirmada.' : 'Confirmação desfeita.',
             'data' => new EvaluationResource($evaluation),
+            'meta' => ['conformity' => Conformity::forEvaluation($evaluation)],
         ]);
     }
 }

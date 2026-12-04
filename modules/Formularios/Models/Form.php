@@ -3,23 +3,27 @@
 namespace Modules\Formularios\Models;
 
 use App\Models\User;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Cache;
 
 class Form extends Model
 {
     use SoftDeletes;
 
+    public const PRESENTATIONS = ['standard', 'safety_checklist'];
+
+    public const PRESENTATION_STANDARD = 'standard';
+
     public const IDENTIFICATION_FIELDS = ['patient', 'sector', 'attendance'];
 
     public const IDENTIFICATION_MODES = ['off', 'optional', 'required'];
 
-    protected $fillable = ['name', 'sector_id', 'active', 'identification', 'created_by'];
+    protected $fillable = ['name', 'sector_id', 'active', 'identification', 'created_by', 'presentation'];
 
     protected function casts(): array
     {

@@ -8,6 +8,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Modules\Dashboards\Support\DashboardCache;
 use Modules\Formularios\Models\EvaluationIdentificationValue;
 use Modules\Formularios\Models\Form;
 use Modules\Formularios\Models\FormIdentificationField;
@@ -33,9 +34,15 @@ class FormService
                         ->orWhereHas('sector', fn ($sector) => $sector->where('name', 'like', $term));
                 });
             })
-            ->orderByDesc('id');
+            ->when(isset($filters['sector_id']), fn ($builder) => $builder->where('sector_id', $filters['sector_id']));
 
-        return $query->paginate(
+        match ($filters['sort'] ?? 'recent') {
+            'name' => $query->orderBy('name'),
+            'updated' => $query->orderByDesc('updated_at'),
+            default => null,
+        };
+
+        return $query->orderByDesc('id')->paginate(
             $filters['per_page'] ?? 20,
             ['*'],
             'page',
@@ -99,6 +106,7 @@ class FormService
         return DB::transaction(function () use ($user, $data) {
             $form = Form::query()->create([
                 'name' => $this->normalizeName((string) $data['name']),
+                'presentation' => $data['presentation'] ?? Form::PRESENTATION_STANDARD,
                 'sector_id' => $data['sector_id'] ?? null,
                 'active' => $data['active'] ?? true,
                 'identification' => $this->legacyIdentificationFromInput($data),
@@ -122,6 +130,7 @@ class FormService
         return DB::transaction(function () use ($form, $data) {
             $form->fill([
                 'name' => $this->normalizeName((string) $data['name']),
+                'presentation' => $data['presentation'] ?? $form->presentation,
                 'sector_id' => $data['sector_id'] ?? null,
                 'active' => $data['active'] ?? $form->active,
                 'identification' => array_key_exists('identification_fields', $data) || array_key_exists('identification', $data)
@@ -135,6 +144,7 @@ class FormService
 
             if (array_key_exists('questions', $data)) {
                 $this->syncQuestions($form, $data['questions'], $form->evaluations()->exists());
+                DB::afterCommit(fn () => DashboardCache::bump());
             }
 
             if (array_key_exists('sector_ids', $data)) {
@@ -457,7 +467,7 @@ class FormService
      */
     private function syncQuestions(Form $form, array $questions, bool $hasEvaluations = false): void
     {
-        $existing = $form->questions()->withTrashed()->get()->keyBy('id');
+        $existing = $form->questions()->withTrashed()->with('options')->get()->keyBy('id');
         $keptIds = [];
         $activeCount = 0;
 
@@ -486,8 +496,10 @@ class FormService
             if ($question) {
                 $question->fill([
                     'text' => $item['text'],
+                    'icon_url' => array_key_exists('icon_url', $item) ? ($item['icon_url'] ?: null) : $question->icon_url,
                     'group_name' => $groupName,
                     'group_name_slim' => $groupSlim,
+                    'group_type' => $item['group_type'] ?? $question->group_type ?? Question::GROUP_TYPE_STANDARD,
                     'required' => (bool) ($item['required'] ?? false),
                     'position' => $index,
                     // Com avaliações, o tipo fica travado para não quebrar respostas.
@@ -495,14 +507,18 @@ class FormService
                 ])->save();
 
                 if (! $hasEvaluations && array_key_exists('options', $item)) {
+                    $previousTones = $question->options->pluck('indicator_tone', 'label')->all();
                     $question->options()->delete();
-                    $this->syncOptions($question, $item['options'] ?? []);
+                    $this->syncOptions($question, $item['options'] ?? [], $previousTones);
+                    $question->unsetRelation('options');
                 }
             } else {
                 $question = $form->questions()->create([
                     'text' => $item['text'],
+                    'icon_url' => $item['icon_url'] ?? null,
                     'group_name' => $groupName,
                     'group_name_slim' => $groupSlim,
+                    'group_type' => $item['group_type'] ?? Question::GROUP_TYPE_STANDARD,
                     'input_type' => $inputType,
                     'required' => (bool) ($item['required'] ?? false),
                     'position' => $index,
@@ -510,6 +526,8 @@ class FormService
                 $this->syncOptions($question, $item['options'] ?? []);
                 $existing->put($question->id, $question);
             }
+
+            $this->syncIndicator($question, $item);
 
             if ($active && $question->trashed()) {
                 $question->restore();
@@ -535,8 +553,9 @@ class FormService
 
     /**
      * @param  array<int, array<string, mixed>>  $options
+     * @param  array<string, string|null>  $previousTones
      */
-    private function syncOptions(Question $question, array $options): void
+    private function syncOptions(Question $question, array $options, array $previousTones = []): void
     {
         // Checkbox pode ser booleano (sem opções), como os portões de Gerenciamento de Riscos.
         $needsOptions = in_array($question->input_type, ['select', 'radio'], true);
@@ -550,11 +569,60 @@ class FormService
         }
 
         foreach (array_values($options) as $index => $option) {
+            $label = is_array($option) ? $option['label'] : $option;
             $question->options()->create([
-                'label' => is_array($option) ? $option['label'] : $option,
+                'label' => $label,
                 'position' => $index,
                 'active' => true,
+                'indicator_tone' => is_array($option) && array_key_exists('indicator_tone', $option)
+                    ? $option['indicator_tone']
+                    : ($previousTones[$label] ?? null),
             ]);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     */
+    private function syncIndicator(Question $question, array $item): void
+    {
+        if (array_key_exists('generates_indicator', $item)) {
+            $question->generates_indicator = $item['generates_indicator'];
+        }
+
+        $tones = collect($item['options'] ?? [])
+            ->filter(fn ($option) => is_array($option) && array_key_exists('indicator_tone', $option))
+            ->mapWithKeys(fn (array $option) => [trim($option['label']) => $option['indicator_tone']]);
+
+        if ($question->generates_indicator === true || $tones->isNotEmpty()) {
+            if (! in_array($question->input_type, ['select', 'radio'], true)) {
+                throw new DomainException('O indicador exige uma pergunta de escolha única.');
+            }
+
+            $options = $question->options->keyBy(fn ($option) => trim($option->label));
+            foreach ($tones as $label => $tone) {
+                $option = $options->get($label);
+                if (! $option) {
+                    throw new DomainException('Classifique apenas opções cadastradas na pergunta.');
+                }
+                $option->fill(['indicator_tone' => $tone]);
+                if ($option->isDirty()) {
+                    $option->save();
+                }
+            }
+
+            if ($question->generates_indicator === true && (
+                $options->count() !== $question->options->count()
+                || $options->isEmpty()
+                || $options->contains(fn ($option) => $option->indicator_tone === null)
+                || ! $options->contains(fn ($option) => in_array($option->indicator_tone, ['yes', 'no'], true))
+            )) {
+                throw new DomainException('Classifique todas as opções e inclua ao menos uma opção conforme ou não conforme.');
+            }
+        }
+
+        if ($question->isDirty('generates_indicator')) {
+            $question->save();
         }
     }
 

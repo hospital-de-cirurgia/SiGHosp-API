@@ -12,6 +12,55 @@ class EvaluationApiTest extends TestCase
     use InteractsWithModules;
     use RefreshDatabase;
 
+    public function test_saved_summary_uses_indicator_options_and_excludes_disabled_questions(): void
+    {
+        $admin = $this->actingAsAdmin();
+        $form = $this->makeForm($admin, ['questions' => [
+            ['text' => 'Legacy', 'input_type' => 'radio', 'required' => true, 'options' => [['label' => 'SIM']]],
+            ['text' => 'Configured', 'input_type' => 'radio', 'required' => true, 'generates_indicator' => true,
+                'options' => [['label' => 'Falhou', 'indicator_tone' => 'no']]],
+            ['text' => 'Not applicable', 'input_type' => 'radio', 'required' => true, 'generates_indicator' => true,
+                'options' => [['label' => 'Fora do escopo', 'indicator_tone' => 'na'], ['label' => 'Adequado', 'indicator_tone' => 'yes']]],
+            ['text' => 'Disabled', 'input_type' => 'radio', 'required' => true, 'generates_indicator' => false,
+                'options' => [['label' => 'SIM']]],
+        ]]);
+        $questions = $form->questions()->orderBy('id')->pluck('id');
+        $values = ['SIM', 'Falhou', 'Fora do escopo', 'SIM'];
+        Sanctum::actingAs($admin);
+        $response = $this->postJson('/api/v1/formularios/evaluations', [
+            'form_id' => $form->id, 'status' => 'saved',
+            'answers' => $questions->map(fn ($id, $index) => ['question_id' => $id, 'value' => $values[$index]])->all(),
+        ])->assertCreated()->assertJsonPath('data.confirmed', false)
+            ->assertJsonPath('meta.conformity', ['yes' => 1, 'no' => 1, 'na' => 1, 'rate' => 50]);
+
+        $id = $response->json('data.id');
+        $this->assertDatabaseHas('answers', ['evaluation_id' => $id, 'question_id' => $questions[1], 'value' => 'Falhou']);
+        $this->postJson("/api/v1/formularios/evaluations/{$id}/confirm")->assertOk()
+            ->assertJsonPath('meta.conformity.rate', 50);
+    }
+
+    public function test_summary_has_no_percentage_when_only_not_applicable_and_is_null_without_indicators(): void
+    {
+        $admin = $this->actingAsAdmin();
+        $form = $this->makeForm($admin);
+        $question = $form->questions()->firstOrFail();
+        Sanctum::actingAs($admin);
+        $response = $this->postJson('/api/v1/formularios/evaluations', [
+            'form_id' => $form->id, 'status' => 'saved',
+            'answers' => [['question_id' => $question->id, 'value' => 'N/A']],
+        ])->assertCreated()->assertJsonPath('meta.conformity', ['yes' => 0, 'no' => 0, 'na' => 1, 'rate' => null]);
+
+        $id = $response->json('data.id');
+        $this->putJson("/api/v1/formularios/evaluations/{$id}", [
+            'answers' => [['question_id' => $question->id, 'value' => 'SIM']],
+        ])->assertOk()->assertJsonPath('meta.conformity.rate', 100);
+
+        $question->update(['generates_indicator' => false]);
+        $this->putJson("/api/v1/formularios/evaluations/{$id}", [
+            'answers' => [['question_id' => $question->id, 'value' => 'SIM']],
+        ])->assertOk()->assertJsonPath('meta.conformity', null);
+    }
+
     public function test_operator_creates_lists_updates_stars_confirms_and_deletes_evaluation(): void
     {
         $admin = $this->actingAsAdmin();

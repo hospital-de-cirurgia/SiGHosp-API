@@ -5,6 +5,7 @@ namespace Modules\Formularios\Http\Requests;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Modules\Formularios\Models\Form;
+use Modules\Formularios\Models\Question;
 
 class StoreFormRequest extends FormRequest
 {
@@ -17,6 +18,7 @@ class StoreFormRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
+            'presentation' => ['sometimes', Rule::in(Form::PRESENTATIONS)],
             'sector_id' => ['nullable', 'integer', 'exists:sectors,id'],
             'sector_ids' => ['sometimes', 'array'],
             'sector_ids.*' => ['integer', 'distinct', 'exists:sectors,id'],
@@ -41,13 +43,17 @@ class StoreFormRequest extends FormRequest
             'identification_fields.*.maps_to' => ['nullable', Rule::in(['patient', 'sector', 'attendance'])],
             'questions' => ['required', 'array', 'min:1'],
             'questions.*.text' => ['required', 'string', 'max:1000'],
+            'questions.*.icon_url' => ['nullable', 'url:http,https', 'max:2048'],
             'questions.*.group_name' => ['nullable', 'string', 'max:255'],
             'questions.*.group_name_slim' => ['nullable', 'string', 'max:64'],
+            'questions.*.group_type' => ['sometimes', Rule::in(Question::GROUP_TYPES)],
             'questions.*.input_type' => ['required', Rule::in(['text', 'textarea', 'number', 'date', 'time', 'datetime', 'select', 'radio', 'checkbox'])],
             'questions.*.required' => ['sometimes', 'boolean'],
+            'questions.*.generates_indicator' => ['sometimes', 'nullable', 'boolean'],
             'questions.*.active' => ['sometimes', 'boolean'],
             'questions.*.options' => ['sometimes', 'array'],
             'questions.*.options.*.label' => ['required', 'string', 'max:255'],
+            'questions.*.options.*.indicator_tone' => ['sometimes', 'nullable', Rule::in(['yes', 'no', 'na'])],
             'visibility_rules' => ['sometimes', 'array'],
             'visibility_rules.*.name' => ['required', 'string', 'max:255'],
             'visibility_rules.*.match_type' => ['required', Rule::in(['sector_in', 'sector_pattern'])],

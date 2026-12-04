@@ -13,6 +13,7 @@ class QuestionOptionResource extends JsonResource
             'id' => $this->id,
             'label' => $this->label,
             'position' => $this->position,
+            'indicator_tone' => $this->indicator_tone,
         ];
     }
 }

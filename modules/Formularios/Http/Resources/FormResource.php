@@ -12,6 +12,7 @@ class FormResource extends JsonResource
         return [
             'id' => $this->id,
             'name' => $this->name,
+            'presentation' => $this->presentation,
             'active' => $this->active,
             'identification' => $this->resource->identificationFields(),
             'identification_fields' => FormIdentificationFieldResource::collection($this->whenLoaded('identificationFieldDefs')),

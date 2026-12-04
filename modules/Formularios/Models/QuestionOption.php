@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class QuestionOption extends Model
 {
-    protected $fillable = ['question_id', 'label', 'score', 'position', 'active'];
+    protected $fillable = ['question_id', 'label', 'score', 'position', 'active', 'indicator_tone'];
 
     protected function casts(): array
     {

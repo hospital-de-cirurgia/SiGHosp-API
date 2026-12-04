@@ -15,11 +15,17 @@ class Question extends Model
 {
     use SoftDeletes;
 
-    protected $fillable = ['form_id', 'text', 'group_name', 'group_name_slim', 'input_type', 'required', 'position'];
+    public const GROUP_TYPES = ['standard', 'risk'];
+
+    public const GROUP_TYPE_STANDARD = 'standard';
+
+    public const GROUP_TYPE_RISK = 'risk';
+
+    protected $fillable = ['form_id', 'text', 'icon_url', 'group_name', 'group_name_slim', 'group_type', 'input_type', 'required', 'position', 'generates_indicator'];
 
     protected function casts(): array
     {
-        return ['required' => 'boolean'];
+        return ['required' => 'boolean', 'generates_indicator' => 'boolean'];
     }
 
     public function form(): BelongsTo
