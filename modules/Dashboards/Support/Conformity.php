@@ -5,6 +5,7 @@ namespace Modules\Dashboards\Support;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Modules\Formularios\Models\Evaluation;
 use Modules\Formularios\Models\Question;
 use Modules\Formularios\Models\QuestionOption;
 
@@ -18,6 +19,11 @@ use Modules\Formularios\Models\QuestionOption;
  */
 final class Conformity
 {
+    public static function isRiskGroup(string $short): bool
+    {
+        return preg_match('/^(?:risco|gerenciamento\s+de\s+riscos?)\b/iu', $short) === 1;
+    }
+
     private const CHOICE_TYPES = ['select', 'radio'];
 
     /**
@@ -41,9 +47,9 @@ final class Conformity
      * Metas satélite (`in_overall=false`) aparecem na listagem mas não somam no total geral.
      *
      * @param  array<int, array{form_id: int, goal: string|null}>  $sources
-     * @return array{0: array<string, array{key: string, short: string, name: string, questions: int, in_overall: bool}>, 1: array<int, string>}
+     * @return array{0: array<string, array{key: string, short: string, name: string, questions: int, in_overall: bool}>, 1: array<int, string>, 2: array<int, string>}
      */
-    public static function goals(array $sources, string $pattern): array
+    public static function goals(array $sources, string $pattern, bool $includeRisks = false): array
     {
         $mapped = [];
         foreach ($sources as $source) {
@@ -57,19 +63,31 @@ final class Conformity
             ->whereIn('input_type', self::CHOICE_TYPES)
             ->orderBy('position')
             ->orderBy('id')
-            ->get(['id', 'form_id', 'group_name', 'group_name_slim']);
+            ->get(['id', 'form_id', 'group_name', 'group_name_slim', 'generates_indicator']);
 
-        $scorable = self::scorableQuestionIds($questions->pluck('id')->all());
+        $legacyScorable = self::scorableQuestionIds($questions->whereNull('generates_indicator')->pluck('id')->all());
 
         $goals = [];
         $groupOf = [];
+        $additionalRiskOf = [];
         foreach ($questions as $question) {
-            if (! isset($scorable[(int) $question->id])) {
+            $scorable = $question->generates_indicator ?? isset($legacyScorable[(int) $question->id]);
+            if (! $scorable) {
                 continue;
             }
             $label = $mapped[(int) $question->form_id] ?? null;
             $scoreAs = self::SCORE_AS[(int) $question->id] ?? null;
             if ($scoreAs !== null) {
+                if ($includeRisks && $label === null) {
+                    $riskShort = self::tidy((string) ($question->group_name_slim ?: $question->group_name));
+                    if (self::isRiskGroup($riskShort)) {
+                        $riskKey = mb_strtolower($riskShort);
+                        $riskName = self::tidy((string) ($question->group_name ?: $riskShort));
+                        $additionalRiskOf[$question->id] = $riskKey;
+                        $goals[$riskKey] ??= ['key' => $riskKey, 'short' => $riskShort, 'name' => $riskName, 'questions' => 0, 'in_overall' => true];
+                        $goals[$riskKey]['questions']++;
+                    }
+                }
                 // Mantém o bloco de risco no formulário; no painel conta como a meta do BI.
                 $short = self::tidy($scoreAs);
                 $name = $short;
@@ -78,7 +96,7 @@ final class Conformity
                 $name = self::tidy((string) ($label ?? ($question->group_name ?: $question->group_name_slim)));
                 $short = self::tidy((string) ($label ? preg_split('/\s+-\s+/u', $label)[0] : ($question->group_name_slim ?: $question->group_name)));
             }
-            if ($short === '' || @preg_match($pattern, $short) !== 1) {
+            if ($short === '' || (@preg_match($pattern, $short) !== 1 && ! ($includeRisks && self::isRiskGroup($short)))) {
                 continue;
             }
             $key = mb_strtolower($short);
@@ -97,7 +115,7 @@ final class Conformity
 
         uksort($goals, 'strnatcasecmp');
 
-        return [$goals, $groupOf];
+        return [$goals, $groupOf, $additionalRiskOf];
     }
 
     /**
@@ -210,23 +228,71 @@ final class Conformity
      */
     public static function answerRollup(array $formIds, CarbonInterface $from, CarbonInterface $to, array $columns = [], ?array $sectorIds = null): Builder
     {
-        $yes = AnswerTone::countSql('yes');
-        $no = AnswerTone::countSql('no');
-        $na = AnswerTone::countSql('na');
-
-        $select = $columns === []
-            ? "{$yes} AS yes, {$no} AS no, {$na} AS na"
-            : implode(', ', $columns).", {$yes} AS yes, {$no} AS no, {$na} AS na";
-
-        $query = self::evaluations($formIds, $from, $to)
-            ->join('answers', 'answers.evaluation_id', '=', 'evaluations.id')
-            ->selectRaw($select);
+        $query = self::classifiedAnswers(self::evaluations($formIds, $from, $to), $columns);
 
         if ($sectorIds !== null) {
             $query->whereIn('evaluations.sector_id', $sectorIds);
         }
 
         return $query;
+    }
+
+    /**
+     * Summary of the saved record, including records not yet confirmed for dashboards.
+     *
+     * @return array{yes: int, no: int, na: int, rate: float|null}|null
+     */
+    public static function forEvaluation(Evaluation $evaluation): ?array
+    {
+        if ($evaluation->status !== 'saved') {
+            return null;
+        }
+
+        $questions = Question::query()->where('form_id', $evaluation->form_id)
+            ->get(['id', 'generates_indicator']);
+        $legacy = self::scorableQuestionIds($questions->whereNull('generates_indicator')->pluck('id')->all());
+        if (! $questions->contains(fn (Question $question): bool => $question->generates_indicator === true) && $legacy === []) {
+            return null;
+        }
+
+        $row = self::classifiedAnswers(DB::table('evaluations')->where('evaluations.id', $evaluation->id)
+            ->whereNull('evaluations.deleted_at'))->first();
+
+        return self::withRate([
+            'yes' => (int) ($row->yes ?? 0),
+            'no' => (int) ($row->no ?? 0),
+            'na' => (int) ($row->na ?? 0),
+        ]);
+    }
+
+    /** @param array<int, string> $columns */
+    private static function classifiedAnswers(Builder $evaluations, array $columns = []): Builder
+    {
+        $tone = 'CASE WHEN indicator_questions.generates_indicator IS NULL THEN answers.tone
+            WHEN indicator_questions.generates_indicator = TRUE THEN indicator_options.indicator_tone
+            ELSE NULL END';
+        $yes = AnswerTone::countSql('yes', $tone);
+        $no = AnswerTone::countSql('no', $tone);
+        $na = AnswerTone::countSql('na', $tone);
+
+        $select = $columns === []
+            ? "{$yes} AS yes, {$no} AS no, {$na} AS na"
+            : implode(', ', $columns).", {$yes} AS yes, {$no} AS no, {$na} AS na";
+
+        return $evaluations
+            ->join('answers', 'answers.evaluation_id', '=', 'evaluations.id')
+            ->leftJoin('questions as indicator_questions', 'indicator_questions.id', '=', 'answers.question_id')
+            ->leftJoin('question_options as indicator_options', function ($join): void {
+                $join->on('indicator_options.id', '=', DB::raw('(
+                    SELECT MIN(matching_options.id)
+                    FROM question_options AS matching_options
+                    WHERE matching_options.question_id = answers.question_id
+                      AND TRIM(matching_options.label) = TRIM(answers.value)
+                      AND matching_options.indicator_tone IS NOT NULL
+                )'))->where('indicator_questions.generates_indicator', true);
+            })
+            ->selectRaw($select);
+
     }
 
     /**

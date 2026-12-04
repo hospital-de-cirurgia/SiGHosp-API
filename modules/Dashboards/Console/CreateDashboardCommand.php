@@ -45,7 +45,7 @@ class CreateDashboardCommand extends Command
                 'config' => [
                     'group_pattern' => '/^meta\b/i',
                     'exclude_pattern' => '/^meta\s*4\b/iu',
-                    'sector_pattern' => '/^ALA\b/i',
+                    'sector_pattern' => '/^(ALA|UTI)\b/i',
                     'months' => 6,
                 ],
                 'position' => 1,

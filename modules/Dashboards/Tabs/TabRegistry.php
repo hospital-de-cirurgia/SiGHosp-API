@@ -15,6 +15,7 @@ final class TabRegistry
         SectorHistoryTab::TYPE => SectorHistoryTab::class,
         QuestionsAuditTab::TYPE => QuestionsAuditTab::class,
         IndicatorAnalysisTab::TYPE => IndicatorAnalysisTab::class,
+        ScihHygieneTab::TYPE => ScihHygieneTab::class,
     ];
 
     public function __construct(private readonly Container $container) {}

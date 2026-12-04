@@ -3,8 +3,8 @@
 namespace Modules\Dashboards\Support;
 
 /**
- * Losango oficial da meta em PNG. Os arquivos meta-N.png são o desenho inteiro;
- * os traços brancos ficam só como reserva.
+ * Losango oficial da meta em PNG. Os arquivos meta-N.png sÃ£o o desenho inteiro;
+ * os traÃ§os brancos ficam sÃ³ como reserva.
  */
 final class GoalDiamondPng
 {
@@ -42,7 +42,24 @@ final class GoalDiamondPng
                 return self::$uris[$key];
             }
 
+            if (!function_exists('imagecreatefrompng')) {
+                $png = file_get_contents($markPath);
+                if ($png === false) {
+                    throw new \RuntimeException('Não foi possível carregar o ícone da meta.');
+                }
+
+                return self::$uris[$key] = 'data:image/png;base64,'.base64_encode($png);
+            }
+
             return self::$uris[$key] = self::flattenPng($markPath);
+        }
+
+        if (!function_exists('imagecreatetruecolor')) {
+            $fill = preg_match('/^#?[0-9a-fA-F]{6}$/', $barHex) === 1 ? '#'.ltrim($barHex, '#') : '#25335d';
+            $label = htmlspecialchars($icon, ENT_QUOTES | ENT_XML1, 'UTF-8');
+            $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><path fill="'.$fill.'" d="M50 4 96 50 50 96 4 50Z"/><text x="50" y="56" fill="#fff" font-family="sans-serif" font-size="15" font-weight="700" text-anchor="middle">'.$label.'</text></svg>';
+
+            return 'data:image/svg+xml;base64,'.base64_encode($svg);
         }
 
         $key = $barHex."\0".$textHex."\0".$icon;
@@ -58,7 +75,7 @@ final class GoalDiamondPng
 
         $bar = self::color($im, $barHex);
 
-        // Losango arredondado ≈ square rotacionado 45° (mesmo do app).
+        // Losango arredondado â‰ˆ square rotacionado 45Â° (mesmo do app).
         $points = [50, 12, 88, 50, 50, 88, 12, 50];
         imagefilledpolygon($im, $points, $bar);
         imagesetthickness($im, 1);
@@ -125,8 +142,8 @@ final class GoalDiamondPng
     }
 
     /**
-     * Cola o PNG branco (traço branco + fundo transparente) no losango,
-     * recolorindo o traço para $textHex e preservando o alpha.
+     * Cola o PNG branco (traÃ§o branco + fundo transparente) no losango,
+     * recolorindo o traÃ§o para $textHex e preservando o alpha.
      *
      * @param \GdImage $dest
      */
@@ -169,9 +186,9 @@ final class GoalDiamondPng
                 if ($a >= 127) {
                     continue;
                 }
-                // GD alpha 0=opaco … 127=transparente → misturar sobre o losango.
+                // GD alpha 0=opaco â€¦ 127=transparente â†’ misturar sobre o losango.
                 $opacity = 1 - ($a / 127);
-                // Traço é branco (ou quase); intensidade do branco vira cobertura.
+                // TraÃ§o Ã© branco (ou quase); intensidade do branco vira cobertura.
                 $r = ($c >> 16) & 0xFF;
                 $g = ($c >> 8) & 0xFF;
                 $b = $c & 0xFF;

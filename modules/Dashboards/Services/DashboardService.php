@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Cache;
 use Modules\Dashboards\Models\Dashboard;
 use Modules\Dashboards\Models\DashboardTab;
 use Modules\Dashboards\Support\DashboardCache;
+use Modules\Dashboards\Tabs\IndicatorAnalysisTab;
+use Modules\Dashboards\Tabs\ScihHygieneTab;
 use Modules\Dashboards\Tabs\TabRegistry;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -65,8 +67,20 @@ class DashboardService
         }
 
         $sector = (string) $request->query('sector_id', '');
+        $prefix = match ($tab->type) {
+            IndicatorAnalysisTab::TYPE => 'dash.tab.indicators.v3',
+            ScihHygieneTab::TYPE => 'dash.tab.scih.v3',
+            default => 'dash.tab',
+        };
+
+        if ($tab->type === ScihHygieneTab::TYPE) {
+            $sectorIds = array_unique(array_map('intval', (array) $request->query('sector_ids', [])));
+            sort($sectorIds);
+            $sector = $sectorIds === [] ? $sector : implode(',', $sectorIds);
+        }
+
         $cacheKey = implode('.', [
-            'dash.tab',
+            $prefix,
             DashboardCache::generation(),
             $dashboard->id,
             $tab->key,

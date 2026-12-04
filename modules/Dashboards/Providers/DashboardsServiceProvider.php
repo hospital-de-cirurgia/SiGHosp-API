@@ -4,6 +4,7 @@ namespace Modules\Dashboards\Providers;
 
 use App\Modules\ModuleServiceProvider;
 use Illuminate\Support\Facades\Gate;
+use Modules\Dashboards\Console\ConfigureScihHygieneDashboardCommand;
 use Modules\Dashboards\Console\CreateDashboardCommand;
 use Modules\Dashboards\Console\DashboardAccessCommand;
 use Modules\Dashboards\Console\DashboardFormCommand;
@@ -31,6 +32,7 @@ class DashboardsServiceProvider extends ModuleServiceProvider
         if ($this->app->runningInConsole()) {
             $this->commands([
                 CreateDashboardCommand::class,
+                ConfigureScihHygieneDashboardCommand::class,
                 DashboardAccessCommand::class,
                 DashboardFormCommand::class,
             ]);

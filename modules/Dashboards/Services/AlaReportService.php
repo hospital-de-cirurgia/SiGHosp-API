@@ -13,6 +13,7 @@ use Modules\Dashboards\Support\Conformity;
 use Modules\Dashboards\Support\GoalDiamondPng;
 use Modules\Dashboards\Support\TabScope;
 use Modules\Dashboards\Tabs\SectorHistoryTab;
+use Modules\Formularios\Models\Question;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
@@ -43,10 +44,20 @@ class AlaReportService
         '2' => ['bar' => '#f2c014', 'text' => '#141a2e', 'ink' => '#8a6a00'],
         '3' => ['bar' => '#2f4f8f', 'text' => '#ffffff', 'ink' => '#2f4f8f'],
         '4' => ['bar' => '#13204a', 'text' => '#ffffff', 'ink' => '#13204a'],
-        '5' => ['bar' => '#1f8a5b', 'text' => '#ffffff', 'ink' => '#1f8a5b'],
+        '5' => ['bar' => '#1f8a5b', 'text' => '#ffffff', 'ink' => '#17704a'],
         '6.1' => ['bar' => '#f7b267', 'text' => '#141a2e', 'ink' => '#9a5300'],
         '6.2' => ['bar' => '#e8590c', 'text' => '#ffffff', 'ink' => '#c2410c'],
     ];
+
+    private const FALLBACK_COLOR = ['bar' => '#25335d', 'text' => '#ffffff', 'ink' => '#25335d'];
+
+    /** Mês atual e anteriores no histórico, iguais ao app (`navy` / `chartSoft`). */
+    private const BAR_CURRENT = '#25335d';
+
+    private const BAR_PAST = '#7795c9';
+
+    /** Com uma meta filtrada, os meses anteriores usam a cor da meta a 45% (o app usa opacity). */
+    private const PAST_ALPHA = 0.45;
 
     /** Mesmos rótulos curtos da aba Alas no app. */
     private const SHORT_MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -60,10 +71,11 @@ class AlaReportService
 
         $dashboard->load(['forms.allowedSectors']);
         [, $to] = $this->dashboards->period($request);
-        $sectorId = $request->filled('sector_id') ? (int) $request->input('sector_id') : null;
-        $report = $this->build($dashboard, $tab, $to, $sectorId);
+        $sectorIds = collect($request->input('sector_ids', $request->filled('sector_id') ? [$request->integer('sector_id')] : []))->map(fn ($id) => (int) $id)->unique()->all();
+        $goalKeys = collect($request->input('goals', []))->map(fn ($key) => (string) $key)->filter()->unique()->values()->all();
+        $report = $this->build($dashboard, $tab, $to, $sectorIds, $goalKeys);
 
-        $pdf = Pdf::loadView('dashboards::pdf.ala-report', $report)->setPaper('a4', 'portrait');
+        $pdf = Pdf::loadView('dashboards::pdf.ala-report', $report)->setPaper('a4', 'landscape');
 
         if ($request->query('token')) {
             return $pdf->stream($report['filename']);
@@ -81,7 +93,7 @@ class AlaReportService
      *   pages: list<array<string, mixed>>
      * }
      */
-    public function build(Dashboard $dashboard, DashboardTab $tab, CarbonInterface $to, ?int $sectorId = null): array
+    public function build(Dashboard $dashboard, DashboardTab $tab, CarbonInterface $to, ?array $sectorIds = null, array $goalKeys = []): array
     {
         $scope = TabScope::forms($dashboard, $tab);
         $sources = $scope['sources'];
@@ -89,12 +101,6 @@ class AlaReportService
         $overallFormIds = $scope['overallFormIds'];
         [$goals, $groupOf] = Conformity::goals($sources, (string) $tab->option('group_pattern', '/^meta\b/i'));
         [$goals, $groupOf, $excludedQuestions] = Conformity::dropGoals($goals, $groupOf, $tab->option('exclude_pattern'));
-        $sectors = TabScope::sectors($dashboard, $tab, $formIds);
-
-        if ($sectorId !== null && $sectors->has($sectorId)) {
-            $sectors = $sectors->only([$sectorId]);
-        }
-
         $months = max(1, min(24, (int) $tab->option('months', 6)));
         $refStart = CarbonImmutable::instance($to)->setTimezone(self::LOCAL_TZ)->startOfMonth();
         $refEnd = CarbonImmutable::instance($to)->setTimezone(self::LOCAL_TZ);
@@ -102,15 +108,27 @@ class AlaReportService
         $utc = fn (CarbonImmutable $date) => $date->utc();
         $monthKey = $refStart->format('Y-m');
 
+        $sectors = TabScope::withEvaluations(TabScope::sectors($dashboard, $tab, $formIds), $formIds, $utc($historyStart), $utc($refEnd));
+
+        // Mesmo recorte do filtro de meta da aba: a série passa a ser a soma das metas escolhidas.
+        $selectedGoals = array_values(array_filter($goals, fn (array $goal) => in_array($goal['key'], $goalKeys, true)));
+        $selectedKeys = array_column($selectedGoals, 'key');
+        $singleGoal = count($selectedGoals) === 1 ? $selectedGoals[0] : null;
+
+        if ($sectorIds !== null && $sectorIds !== []) {
+            $allowedIds = array_values(array_intersect($sectorIds, $sectors->keys()->map(fn ($id) => (int) $id)->all()));
+            $sectors = $sectors->only($allowedIds);
+        }
+
         $scopeIds = $sectors->keys()->all();
 
         $byMonth = [];
-        $byGoal = [];
+        $byGoalMonth = [];
         $evaluationsBySector = [];
+        $monthExpr = "DATE_FORMAT(CONVERT_TZ(evaluations.created_at, '+00:00', '".self::LOCAL_OFFSET."'), '%Y-%m')";
 
         // Histórico do PDF = todas as respostas dos forms nativos (mesmo critério do KPI Geral).
         if ($scopeIds !== [] && $overallFormIds !== []) {
-            $monthExpr = "DATE_FORMAT(CONVERT_TZ(evaluations.created_at, '+00:00', '".self::LOCAL_OFFSET."'), '%Y-%m')";
             $rollup = Conformity::answerRollup($overallFormIds, $utc($historyStart), $utc($refEnd), [
                 'evaluations.sector_id',
                 "{$monthExpr} AS ym",
@@ -128,22 +146,38 @@ class AlaReportService
         }
 
         if ($scopeIds !== [] && $groupOf !== []) {
-            Conformity::answers($formIds, array_keys($groupOf), $utc($refStart), $utc($refEnd), [
+            Conformity::answers($formIds, array_keys($groupOf), $utc($historyStart), $utc($refEnd), [
                 'evaluations.sector_id',
                 'answers.question_id',
+                "{$monthExpr} AS ym",
             ])
                 ->whereIn('evaluations.sector_id', $scopeIds)
                 ->groupBy('evaluations.sector_id', 'answers.question_id')
+                ->groupByRaw($monthExpr)
                 ->get()
-                ->each(function ($row) use (&$byGoal, $groupOf) {
+                ->each(function ($row) use (&$byGoalMonth, $groupOf) {
                     $key = $groupOf[(int) $row->question_id] ?? null;
                     if ($key === null) {
                         return;
                     }
                     $sid = (int) $row->sector_id;
-                    $byGoal[$sid][$key] = Conformity::add($byGoal[$sid][$key] ?? Conformity::EMPTY, $row);
+                    $ym = (string) $row->ym;
+                    $byGoalMonth[$sid][$key][$ym] = Conformity::add($byGoalMonth[$sid][$key][$ym] ?? Conformity::EMPTY, $row);
                 });
         }
+
+        $goalEvaluations = $singleGoal === null
+            ? []
+            : $this->evaluationsForGoal($singleGoal['key'], $groupOf, $formIds, $scopeIds, $utc($refStart), $utc($refEnd));
+
+        $scopeLabel = match (count($selectedGoals)) {
+            0 => 'Todas as metas',
+            1 => $singleGoal['short'],
+            default => count($selectedGoals).' metas',
+        };
+        [, $singleTarget, $singleColor] = $singleGoal === null ? [null, null, null] : $this->goalMeta($singleGoal);
+        $barCurrent = $singleColor['bar'] ?? self::BAR_CURRENT;
+        $barPast = $singleColor === null ? self::BAR_PAST : $this->tint($singleColor['bar'], self::PAST_ALPHA);
 
         if ($scopeIds !== [] && $overallFormIds !== []) {
             Conformity::evaluations($overallFormIds, $utc($refStart), $utc($refEnd))
@@ -162,25 +196,32 @@ class AlaReportService
             $history = [];
             for ($cursor = $historyStart; $cursor <= $refStart; $cursor = $cursor->addMonth()) {
                 $ym = $cursor->format('Y-m');
+                $cell = $byMonth[$sid][$ym] ?? Conformity::EMPTY;
+                if ($selectedKeys !== []) {
+                    $cell = Conformity::EMPTY;
+                    foreach ($selectedKeys as $key) {
+                        $cell = Conformity::add($cell, $byGoalMonth[$sid][$key][$ym] ?? Conformity::EMPTY);
+                    }
+                }
+                $point = Conformity::withRate($cell);
                 $history[] = [
                     'month' => $ym,
                     'label' => $this->shortMonth($ym),
-                    ...Conformity::withRate($byMonth[$sid][$ym] ?? Conformity::EMPTY),
+                    ...$point,
+                    'rate_label' => $this->formatRate($point['rate']),
                 ];
             }
 
             $current = end($history) ?: ['month' => $monthKey, 'label' => $this->shortMonth($monthKey), ...Conformity::withRate(Conformity::EMPTY)];
+            $scopeStanding = $this->standing($current['rate'] ?? null, $singleTarget);
+            $evaluations = $singleGoal === null ? ($evaluationsBySector[$sid] ?? 0) : ($goalEvaluations[$sid] ?? 0);
             $goalsOnPage = [];
             foreach ($goals as $goal) {
-                $cell = Conformity::withRate($byGoal[$sid][$goal['key']] ?? Conformity::EMPTY);
+                $cell = Conformity::withRate($byGoalMonth[$sid][$goal['key']][$monthKey] ?? Conformity::EMPTY);
                 if ($cell['rate'] === null) {
                     continue;
                 }
-                $number = $this->goalNumber($goal['short'], $goal['name']);
-                $target = $number && isset(self::GOAL_TARGETS[$number]) ? self::GOAL_TARGETS[$number] : null;
-                $color = $number && isset(self::GOAL_COLORS[$number])
-                    ? self::GOAL_COLORS[$number]
-                    : ['bar' => '#25335d', 'text' => '#ffffff', 'ink' => '#25335d'];
+                [$number, $target, $color] = $this->goalMeta($goal);
                 $standing = $this->standing($cell['rate'], $target);
                 $icon = $number ?? 'default';
                 $goalsOnPage[] = [
@@ -201,6 +242,7 @@ class AlaReportService
                     'target_label' => $this->targetLabel($target),
                     'standing' => $standing,
                     'standing_label' => $this->standingLabel($standing),
+                    'selected' => in_array($goal['key'], $selectedKeys, true),
                 ];
             }
 
@@ -210,32 +252,118 @@ class AlaReportService
                 'month' => $monthKey,
                 'month_label' => $this->numericMonth($monthKey),
                 'months' => $months,
-                'evaluations' => $evaluationsBySector[$sid] ?? 0,
-                'evaluations_label' => number_format($evaluationsBySector[$sid] ?? 0, 0, ',', '.'),
+                'evaluations' => $evaluations,
+                'evaluations_label' => number_format($evaluations, 0, ',', '.'),
                 'current' => [
                     ...$current,
                     'rate_label' => $this->formatRate($current['rate'] ?? null),
                 ],
                 'history' => $history,
                 'goals' => $goalsOnPage,
+                'scope_label' => $scopeLabel,
+                'scope_standing' => $scopeStanding,
+                'scope_flag' => $this->flagLabel($scopeStanding, $singleTarget),
+                'bar_current' => $barCurrent,
+                'bar_past' => $barPast,
             ];
         }
 
         $tabSlug = $this->slug($tab->key !== '' ? $tab->key : $tab->name);
-        $slug = $sectorId !== null && $pages !== []
-            ? $this->slug($pages[0]['sector_name'])
-            : null;
+        $parts = [$tabSlug];
+        if (count($sectorIds ?? []) === 1 && $pages !== []) {
+            $parts[] = $this->slug($pages[0]['sector_name']);
+        }
+        if ($singleGoal !== null) {
+            $parts[] = $this->slug($singleGoal['short']);
+        }
+        $parts[] = $monthKey;
 
         return [
             'dashboard' => $dashboard->name,
             'month' => $monthKey,
             'month_label' => $refStart->format('m/Y'),
             'months' => $months,
-            'filename' => $slug
-                ? "{$tabSlug}-{$slug}-{$monthKey}.pdf"
-                : "{$tabSlug}-{$monthKey}.pdf",
+            'filename' => implode('-', $parts).'.pdf',
             'pages' => $pages,
+            'logo' => $this->pngDataUri('logo-cirurgia-branco.png'),
+            'header_bg' => $this->pngDataUri('header-bg.png'),
         ];
+    }
+
+    private function pngDataUri(string $file): ?string
+    {
+        $png = @file_get_contents(dirname(__DIR__).'/resources/pdf/'.$file);
+
+        return $png === false ? null : 'data:image/png;base64,'.base64_encode($png);
+    }
+
+    /**
+     * @param  array{short: string, name: string}  $goal
+     * @return array{0: ?string, 1: array{min: float, excellence?: float}|null, 2: array{bar: string, text: string, ink: string}}
+     */
+    private function goalMeta(array $goal): array
+    {
+        $number = $this->goalNumber($goal['short'], $goal['name']);
+        $target = $number !== null ? (self::GOAL_TARGETS[$number] ?? null) : null;
+        $color = $number !== null ? (self::GOAL_COLORS[$number] ?? self::FALLBACK_COLOR) : self::FALLBACK_COLOR;
+
+        return [$number, $target, $color];
+    }
+
+    /**
+     * Avaliações do mês por setor nos forms que têm perguntas da meta (mesma conta da aba).
+     *
+     * @param  array<int, string>  $groupOf
+     * @param  array<int, int>  $formIds
+     * @param  array<int, int>  $scopeIds
+     * @return array<int, int>
+     */
+    private function evaluationsForGoal(string $key, array $groupOf, array $formIds, array $scopeIds, CarbonInterface $from, CarbonInterface $to): array
+    {
+        $questionIds = array_keys(array_filter($groupOf, fn ($goal) => (string) $goal === $key));
+        if ($questionIds === [] || $scopeIds === [] || $formIds === []) {
+            return [];
+        }
+
+        $goalFormIds = Question::withTrashed()->whereIn('id', $questionIds)->pluck('form_id')
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn (int $id) => in_array($id, array_map('intval', $formIds), true))
+            ->unique()->values()->all();
+        if ($goalFormIds === []) {
+            return [];
+        }
+
+        return Conformity::evaluations($goalFormIds, $from, $to)
+            ->whereIn('evaluations.sector_id', $scopeIds)
+            ->selectRaw('evaluations.sector_id, COUNT(*) AS total')
+            ->groupBy('evaluations.sector_id')
+            ->pluck('total', 'sector_id')
+            ->mapWithKeys(fn ($total, $sid) => [(int) $sid => (int) $total])
+            ->all();
+    }
+
+    /** Status + limite relevante, como `goalFlagLabel` no app ("Na meta · ≥ 95%"). */
+    private function flagLabel(?string $standing, ?array $target): ?string
+    {
+        if ($standing === null || $target === null) {
+            return null;
+        }
+        $line = $standing === 'excellence' && isset($target['excellence']) ? $target['excellence'] : $target['min'];
+
+        return $this->standingLabel($standing).' · ≥ '.$line.'%';
+    }
+
+    /** Mistura a cor com branco: Dompdf não aplica `opacity` de forma confiável. */
+    private function tint(string $hex, float $alpha): string
+    {
+        $hex = ltrim($hex, '#');
+        $out = '#';
+        foreach ([0, 2, 4] as $offset) {
+            $channel = hexdec(substr($hex, $offset, 2));
+            $out .= sprintf('%02x', (int) round($channel * $alpha + 255 * (1 - $alpha)));
+        }
+
+        return $out;
     }
 
     private function goalNumber(string $short, string $name): ?string

@@ -30,6 +30,8 @@ final class SectorHistoryTab implements TabType
     {
         $filters = $request->validate([
             'sector_id' => ['nullable', 'integer'],
+            'sector_ids' => ['nullable', 'array', 'max:50'],
+            'sector_ids.*' => ['integer'],
         ]);
 
         $scope = TabScope::forms($dashboard, $tab);
@@ -38,16 +40,17 @@ final class SectorHistoryTab implements TabType
         $overallFormIds = $scope['overallFormIds'];
         [$goals, $groupOf] = Conformity::goals($sources, (string) $tab->option('group_pattern', '/^meta\b/i'));
         [$goals, $groupOf, $excludedQuestions] = Conformity::dropGoals($goals, $groupOf, $tab->option('exclude_pattern'));
-        $sectors = TabScope::sectors($dashboard, $tab, $formIds);
-
-        $sectorId = isset($filters['sector_id']) && $sectors->has((int) $filters['sector_id']) ? (int) $filters['sector_id'] : null;
-        $scopeIds = $sectorId ? [$sectorId] : $sectors->keys()->all();
-
         $months = max(1, min(24, (int) $tab->option('months', 6)));
         $refStart = CarbonImmutable::instance($to)->setTimezone(self::LOCAL_TZ)->startOfMonth();
         $refEnd = CarbonImmutable::instance($to)->setTimezone(self::LOCAL_TZ);
         $historyStart = $refStart->subMonths($months - 1);
         $utc = fn (CarbonImmutable $date) => $date->utc();
+
+        $sectors = TabScope::withEvaluations(TabScope::sectors($dashboard, $tab, $formIds), $formIds, $utc($historyStart), $utc($refEnd));
+
+        $requestedIds = collect($filters['sector_ids'] ?? (isset($filters['sector_id']) ? [$filters['sector_id']] : []))->map(fn ($id) => (int) $id)->unique()->all();
+        $scopeIds = $requestedIds === [] ? $sectors->keys()->all() : array_values(array_intersect($requestedIds, $sectors->keys()->map(fn ($id) => (int) $id)->all()));
+        $sectorId = count($scopeIds) === 1 ? $scopeIds[0] : null;
 
         // "Todas as metas" soma todas as respostas dos forms do escopo (inclui risco).
         // Cada meta traz a própria série: o app troca de meta sem nova ida ao servidor.
@@ -119,7 +122,7 @@ final class SectorHistoryTab implements TabType
                 'name' => $goal['name'],
                 'in_overall' => $goal['in_overall'],
             ], $goals)),
-            'filters' => ['sector_id' => $sectorId, 'goal' => null],
+            'filters' => ['sector_id' => $sectorId, 'sector_ids' => $scopeIds, 'goal' => null],
             'evaluations' => $evaluations,
             'current' => end($history) ?: ['month' => $refStart->format('Y-m'), ...Conformity::withRate(Conformity::EMPTY)],
             'history' => $history,

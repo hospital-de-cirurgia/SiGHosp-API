@@ -23,17 +23,19 @@ final class QuestionsAuditTab implements TabType
     public function build(Dashboard $dashboard, DashboardTab $tab, CarbonInterface $from, CarbonInterface $to, Request $request): array
     {
         $formId = (int) $tab->option('form_id');
+        $sectorOptions = [];
         if ($formId < 1) {
             return [
                 'form_id' => null,
                 'evaluations' => 0,
                 'summary' => Conformity::withRate(Conformity::EMPTY),
                 'sectors' => [],
+                'sector_options' => $sectorOptions,
                 'questions' => [],
             ];
         }
 
-        $sectorId = $request->filled('sector_id') ? $request->integer('sector_id') : null;
+        $sectorIds = collect($request->input('sector_ids', $request->filled('sector_id') ? [$request->integer('sector_id')] : []))->map(fn ($id) => (int) $id)->unique()->all();
         $formIds = [$formId];
         $questions = Question::withTrashed()
             ->where('form_id', $formId)
@@ -44,9 +46,16 @@ final class QuestionsAuditTab implements TabType
 
         $questionIds = $questions->pluck('id')->map(fn ($id) => (int) $id)->all();
 
-        $scoped = function ($query) use ($sectorId) {
-            if ($sectorId) {
-                $query->where('evaluations.sector_id', $sectorId);
+        $allSectorIds = Conformity::evaluations($formIds, $from, $to)
+            ->whereNotNull('evaluations.sector_id')
+            ->distinct()
+            ->pluck('evaluations.sector_id');
+        $sectorOptions = Sector::query()->whereIn('id', $allSectorIds)->orderBy('name')->get(['id', 'name'])
+            ->map(fn (Sector $sector) => ['id' => (int) $sector->id, 'name' => (string) $sector->name])->values()->all();
+
+        $scoped = function ($query) use ($sectorIds) {
+            if ($sectorIds !== []) {
+                $query->whereIn('evaluations.sector_id', $sectorIds);
             }
 
             return $query;
@@ -60,6 +69,7 @@ final class QuestionsAuditTab implements TabType
                 'evaluations' => $evaluations,
                 'summary' => Conformity::withRate(Conformity::EMPTY),
                 'sectors' => [],
+                'sector_options' => $sectorOptions,
                 'questions' => [],
             ];
         }
@@ -73,14 +83,14 @@ final class QuestionsAuditTab implements TabType
             });
 
         $bySector = [];
-        Conformity::answers($formIds, $questionIds, $from, $to, ['evaluations.sector_id'])
+        Conformity::answers($formIds, $questionIds, $from, $to, ['evaluations.sector_id'])->when($sectorIds !== [], fn ($query) => $query->whereIn('evaluations.sector_id', $sectorIds))
             ->groupBy('evaluations.sector_id')
             ->get()
             ->each(function ($row) use (&$bySector) {
                 $bySector[(string) ($row->sector_id ?? '')] = Conformity::add(Conformity::EMPTY, $row);
             });
 
-        $evalBySector = Conformity::evaluations($formIds, $from, $to)
+        $evalBySector = Conformity::evaluations($formIds, $from, $to)->when($sectorIds !== [], fn ($query) => $query->whereIn('evaluations.sector_id', $sectorIds))
             ->groupBy('evaluations.sector_id')
             ->selectRaw('evaluations.sector_id, COUNT(*) AS total')
             ->get()
@@ -120,8 +130,9 @@ final class QuestionsAuditTab implements TabType
             'form_id' => $formId,
             'evaluations' => $evaluations,
             'summary' => Conformity::withRate($summary),
-            'filters' => ['sector_id' => $sectorId],
+            'filters' => ['sector_id' => count($sectorIds) === 1 ? $sectorIds[0] : null, 'sector_ids' => $sectorIds],
             'sectors' => $sectors,
+            'sector_options' => $sectorOptions,
             'questions' => $payload,
         ];
     }

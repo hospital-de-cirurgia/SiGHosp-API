@@ -17,6 +17,10 @@ class ExportAlaPdfRequest extends FormRequest
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date', 'after_or_equal:from'],
             'sector_id' => ['nullable', 'integer'],
+            'sector_ids' => ['nullable', 'array', 'max:50'],
+            'sector_ids.*' => ['integer'],
+            'goals' => ['nullable', 'array', 'max:20'],
+            'goals.*' => ['string', 'max:100'],
         ];
     }
 }

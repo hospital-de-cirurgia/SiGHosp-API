@@ -77,11 +77,11 @@ final class AnswerTone
     }
 
     /**
-     * Soma a coluna `answers.tone` gravada na escrita. O tom é uma constante da classe.
+     * Soma as respostas classificadas. O tom e a expressão SQL são fornecidos pelo código.
      */
-    public static function countSql(string $tone): string
+    public static function countSql(string $tone, string $expression = 'answers.tone'): string
     {
-        return "SUM(CASE WHEN answers.tone = '{$tone}' THEN 1 ELSE 0 END)";
+        return "SUM(CASE WHEN ({$expression}) = '{$tone}' THEN 1 ELSE 0 END)";
     }
 
     /**

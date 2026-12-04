@@ -49,7 +49,7 @@ class ConformityScoreAsTest extends TestCase
             'updated_at' => $now,
         ]);
 
-        foreach ([241 => '3.4 placa', 242 => '3.5 pulseira', 243 => '3.6 PEP'] as $id => $text) {
+        foreach ([241 => '3.4 placa', 242 => '3.5 pulseira', 243 => '3.6 PEP', 244 => 'Risk assessment'] as $id => $text) {
             DB::table('questions')->insert([
                 'id' => $id,
                 'form_id' => $formId,
@@ -64,7 +64,7 @@ class ConformityScoreAsTest extends TestCase
             ]);
         }
 
-        foreach ([$meta3Id, 241, 242, 243] as $questionId) {
+        foreach ([$meta3Id, 241, 242, 243, 244] as $questionId) {
             foreach (['SIM', 'NÃO', 'NÃO SE APLICA'] as $i => $label) {
                 DB::table('question_options')->insert([
                     'question_id' => $questionId,
@@ -91,5 +91,17 @@ class ConformityScoreAsTest extends TestCase
         $this->assertSame('meta 3', $groupOf[$meta3Id]);
         $this->assertStringContainsString('Meta 3', $goals['meta 3']['name']);
         $this->assertArrayNotHasKey('risco alergia', $goals);
+
+        [$indicators, $indicatorGroups, $additionalRiskGroups] = Conformity::goals(
+            [['form_id' => $formId, 'goal' => null]],
+            '/^meta\b/i',
+            includeRisks: true,
+        );
+
+        $this->assertSame(4, $indicators['meta 3']['questions']);
+        $this->assertSame('meta 3', $indicatorGroups[241]);
+        $this->assertSame(4, $indicators['risco alergia']['questions']);
+        $this->assertSame('risco alergia', $additionalRiskGroups[241]);
+        $this->assertSame('risco alergia', $indicatorGroups[244]);
     }
 }

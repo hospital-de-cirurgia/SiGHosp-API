@@ -77,6 +77,7 @@ class GeralOverallIncludesNonMetaTest extends TestCase
             'sector_id' => $sectorId,
             'created_by' => $admin->id,
             'status' => 'saved',
+            'confirmed_at' => $at,
             'created_at' => $at,
             'updated_at' => $at,
         ]);

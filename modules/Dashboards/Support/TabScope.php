@@ -2,6 +2,7 @@
 
 namespace Modules\Dashboards\Support;
 
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Modules\Dashboards\Models\Dashboard;
 use Modules\Dashboards\Models\DashboardTab;
@@ -123,6 +124,29 @@ final class TabScope
         }
 
         return $source->sort(fn ($a, $b) => strnatcasecmp((string) $a, (string) $b));
+    }
+
+    /**
+     * Setores do recorte com ao menos uma avaliação no período; os demais só gerariam páginas vazias.
+     *
+     * @param  Collection<int, string>  $sectors
+     * @param  array<int, int>  $formIds
+     * @return Collection<int, string>
+     */
+    public static function withEvaluations(Collection $sectors, array $formIds, CarbonInterface $from, CarbonInterface $to): Collection
+    {
+        if ($sectors->isEmpty() || $formIds === []) {
+            return collect();
+        }
+
+        $active = Conformity::evaluations($formIds, $from, $to)
+            ->whereIn('evaluations.sector_id', $sectors->keys()->all())
+            ->distinct()
+            ->pluck('evaluations.sector_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        return $sectors->only($active);
     }
 
     private static function normalizeName(string $name): string

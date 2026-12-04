@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Modules\Dashboards\Models\Dashboard;
 use Modules\Dashboards\Models\DashboardTab;
 use Modules\Dashboards\Support\Conformity;
+use Modules\Formularios\Models\Question;
 use Modules\Formularios\Models\Sector;
 
 /**
@@ -32,6 +33,8 @@ final class IndicatorAnalysisTab implements TabType
     {
         $filters = $request->validate([
             'sector_id' => ['nullable', 'integer'],
+            'sector_ids' => ['nullable', 'array', 'max:50'],
+            'sector_ids.*' => ['integer'],
         ]);
 
         $pattern = (string) $tab->option('group_pattern', '/^meta\b/i');
@@ -39,7 +42,7 @@ final class IndicatorAnalysisTab implements TabType
         // Mesma base da aba Geral: forms nativos (vínculo sem goal). Satélite fica só no card da meta.
         $overallFormIds = Conformity::overallFormIds($sources);
         $formIds = array_column($sources, 'form_id');
-        [$goals, $groupOf] = Conformity::goals($sources, $pattern);
+        [$goals, $groupOf, $additionalRiskOf] = Conformity::goals($sources, $pattern, includeRisks: true);
 
         $knownSectors = $formIds === []
             ? collect()
@@ -48,10 +51,10 @@ final class IndicatorAnalysisTab implements TabType
                 ->orderBy('name')
                 ->pluck('name', 'id');
 
-        $sectorId = isset($filters['sector_id']) && $knownSectors->has((int) $filters['sector_id']) ? (int) $filters['sector_id'] : null;
+        $sectorIds = collect($filters['sector_ids'] ?? (isset($filters['sector_id']) ? [$filters['sector_id']] : []))->map(fn ($id) => (int) $id)->filter(fn ($id) => $knownSectors->has($id))->unique()->all();
         // A meta é recortada no app. A resposta sempre traz meses e setores de cada meta.
 
-        $sectorIds = $sectorId !== null ? [$sectorId] : null;
+        $sectorQueryIds = $sectorIds !== [] ? $sectorIds : null;
         $monthsBack = max(2, min(24, (int) $tab->option('months', 10)));
         $refMonth = CarbonImmutable::instance($to)->setTimezone(self::LOCAL_TZ)->startOfMonth();
         $historyStart = $refMonth->subMonths($monthsBack - 1);
@@ -61,7 +64,7 @@ final class IndicatorAnalysisTab implements TabType
         $month = "DATE_FORMAT(CONVERT_TZ(evaluations.created_at, '+00:00', '".self::LOCAL_OFFSET."'), '%Y-%m')";
 
         $byMonth = $overallFormIds === [] ? collect() : Conformity::evaluations($overallFormIds, $from, $to)
-            ->when($sectorId, fn ($query) => $query->where('evaluations.sector_id', $sectorId))
+            ->when($sectorIds !== [], fn ($query) => $query->whereIn('evaluations.sector_id', $sectorIds))
             ->groupByRaw($month)
             ->selectRaw("{$month} AS ym, COUNT(*) AS total")
             ->orderBy('ym')
@@ -69,7 +72,7 @@ final class IndicatorAnalysisTab implements TabType
 
         $overallByMonth = [];
         if ($overallFormIds !== []) {
-            Conformity::answerRollup($overallFormIds, $utc($historyStart), $utc($historyEnd), ["{$month} AS ym"], $sectorIds)
+            Conformity::answerRollup($overallFormIds, $utc($historyStart), $utc($historyEnd), ["{$month} AS ym"], $sectorQueryIds)
                 ->groupByRaw($month)
                 ->get()
                 ->each(function ($row) use (&$overallByMonth) {
@@ -81,48 +84,65 @@ final class IndicatorAnalysisTab implements TabType
                 });
         }
 
-        $questionIds = array_keys($groupOf);
+        $questionIds = array_keys($groupOf + $additionalRiskOf);
 
         $byGoal = [];
+        $byQuestion = [];
+        $questionsByIndicator = [];
         $byGoalMonth = [];
         $byGoalSector = [];
         if ($questionIds !== []) {
             Conformity::answers($formIds, $questionIds, $from, $to, ['answers.question_id'])
-                ->when($sectorId, fn ($query) => $query->where('evaluations.sector_id', $sectorId))
+                ->when($sectorIds !== [], fn ($query) => $query->whereIn('evaluations.sector_id', $sectorIds))
                 ->groupBy('answers.question_id')
                 ->get()
-                ->each(function ($row) use (&$byGoal, $groupOf) {
-                    $key = $groupOf[(int) $row->question_id] ?? null;
-                    if ($key !== null) {
+                ->each(function ($row) use (&$byGoal, &$byQuestion, $groupOf, $additionalRiskOf) {
+                    $questionId = (int) $row->question_id;
+                    $byQuestion[$questionId] = Conformity::add(Conformity::EMPTY, $row);
+                    foreach ($this->indicatorKeys($questionId, $groupOf, $additionalRiskOf) as $key) {
                         $byGoal[$key] = Conformity::add($byGoal[$key] ?? Conformity::EMPTY, $row);
                     }
                 });
 
+            $questions = Question::withTrashed()
+                ->whereKey($questionIds)
+                ->orderBy('position')
+                ->orderBy('id')
+                ->get(['id', 'text']);
+
+            foreach ($questions as $question) {
+                $questionId = (int) $question->id;
+                $detail = [
+                    'id' => $questionId,
+                    'text' => $question->text,
+                    ...Conformity::withRate($byQuestion[$questionId] ?? Conformity::EMPTY),
+                ];
+                foreach ($this->indicatorKeys($questionId, $groupOf, $additionalRiskOf) as $key) {
+                    $questionsByIndicator[$key][] = $detail;
+                }
+            }
+
             Conformity::answers($formIds, $questionIds, $utc($historyStart), $utc($historyEnd), ["{$month} AS ym", 'answers.question_id'])
-                ->when($sectorId, fn ($query) => $query->where('evaluations.sector_id', $sectorId))
+                ->when($sectorIds !== [], fn ($query) => $query->whereIn('evaluations.sector_id', $sectorIds))
                 ->groupByRaw($month)
                 ->groupBy('answers.question_id')
                 ->get()
-                ->each(function ($row) use (&$byGoalMonth, $groupOf) {
-                    $key = $groupOf[(int) $row->question_id] ?? null;
-                    if ($key === null) {
-                        return;
-                    }
+                ->each(function ($row) use (&$byGoalMonth, $groupOf, $additionalRiskOf) {
                     $ym = (string) $row->ym;
-                    $byGoalMonth[$key][$ym] = Conformity::add($byGoalMonth[$key][$ym] ?? Conformity::EMPTY, $row);
+                    foreach ($this->indicatorKeys((int) $row->question_id, $groupOf, $additionalRiskOf) as $key) {
+                        $byGoalMonth[$key][$ym] = Conformity::add($byGoalMonth[$key][$ym] ?? Conformity::EMPTY, $row);
+                    }
                 });
 
             Conformity::answers($formIds, $questionIds, $from, $to, ['answers.question_id', 'evaluations.sector_id'])
-                ->when($sectorId, fn ($query) => $query->where('evaluations.sector_id', $sectorId))
+                ->when($sectorIds !== [], fn ($query) => $query->whereIn('evaluations.sector_id', $sectorIds))
                 ->groupBy('answers.question_id', 'evaluations.sector_id')
                 ->get()
-                ->each(function ($row) use (&$byGoalSector, $groupOf) {
-                    $key = $groupOf[(int) $row->question_id] ?? null;
-                    if ($key === null) {
-                        return;
-                    }
+                ->each(function ($row) use (&$byGoalSector, $groupOf, $additionalRiskOf) {
                     $sector = (string) ($row->sector_id ?? '');
-                    $byGoalSector[$key][$sector] = Conformity::add($byGoalSector[$key][$sector] ?? Conformity::EMPTY, $row);
+                    foreach ($this->indicatorKeys((int) $row->question_id, $groupOf, $additionalRiskOf) as $key) {
+                        $byGoalSector[$key][$sector] = Conformity::add($byGoalSector[$key][$sector] ?? Conformity::EMPTY, $row);
+                    }
                 });
         }
 
@@ -147,12 +167,21 @@ final class IndicatorAnalysisTab implements TabType
                     ...Conformity::withRate($sectorCell),
                 ];
             }
-            $goalPayload[] = [...$goal, ...Conformity::withRate($cell), 'months' => $history, 'sectors' => $sectors];
+            $goalPayload[] = [
+                ...$goal,
+                'kind' => Conformity::isRiskGroup($goal['short']) ? 'risk' : 'goal',
+                ...Conformity::withRate($cell),
+                'months' => $history,
+                'sectors' => $sectors,
+                'question_details' => $questionsByIndicator[$key] ?? [],
+            ];
         }
+
+        usort($goalPayload, fn (array $left, array $right): int => $left['kind'] <=> $right['kind']);
 
         $sectorTally = [];
         if ($overallFormIds !== []) {
-            Conformity::answerRollup($overallFormIds, $from, $to, ['evaluations.sector_id'], $sectorIds)
+            Conformity::answerRollup($overallFormIds, $from, $to, ['evaluations.sector_id'], $sectorQueryIds)
                 ->groupBy('evaluations.sector_id')
                 ->get()
                 ->each(function ($row) use (&$sectorTally) {
@@ -183,9 +212,9 @@ final class IndicatorAnalysisTab implements TabType
 
         return [
             'evaluations' => (int) $byMonth->sum('total'),
-            'summary' => Conformity::totals($overallFormIds, $from, $to, $sectorIds),
+            'summary' => Conformity::totals($overallFormIds, $from, $to, $sectorQueryIds),
             'history' => $history,
-            'filters' => ['sector_id' => $sectorId, 'goal' => null],
+            'filters' => ['sector_id' => count($sectorIds) === 1 ? $sectorIds[0] : null, 'sector_ids' => $sectorIds, 'goal' => null],
             'sectors' => $knownSectors->map(fn ($name, $id) => ['id' => (int) $id, 'name' => $name])->values()->all(),
             'by_sector' => $sectorRows,
             'by_month' => $byMonth->map(fn ($row) => ['month' => (string) $row->ym, 'evaluations' => (int) $row->total])->values()->all(),
@@ -193,9 +222,14 @@ final class IndicatorAnalysisTab implements TabType
                 'key' => $goal['key'],
                 'short' => $goal['short'],
                 'name' => $goal['name'],
-            ], $goals)),
+            ], $goalPayload)),
             'goals' => $goalPayload,
         ];
     }
 
+    /** @return array<int, string> */
+    private function indicatorKeys(int $questionId, array $groupOf, array $additionalRiskOf): array
+    {
+        return array_filter([$groupOf[$questionId] ?? null, $additionalRiskOf[$questionId] ?? null]);
+    }
 }
