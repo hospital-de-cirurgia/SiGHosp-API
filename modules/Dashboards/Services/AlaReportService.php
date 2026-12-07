@@ -10,7 +10,9 @@ use Illuminate\Http\Response;
 use Modules\Dashboards\Models\Dashboard;
 use Modules\Dashboards\Models\DashboardTab;
 use Modules\Dashboards\Support\Conformity;
+use Modules\Dashboards\Support\EvaluationPeriod;
 use Modules\Dashboards\Support\GoalDiamondPng;
+use Modules\Dashboards\Support\ReportStyle;
 use Modules\Dashboards\Support\TabScope;
 use Modules\Dashboards\Tabs\SectorHistoryTab;
 use Modules\Formularios\Models\Question;
@@ -24,32 +26,6 @@ class AlaReportService
     public function __construct(private readonly DashboardService $dashboards) {}
 
     private const LOCAL_TZ = 'America/Sao_Paulo';
-
-    private const LOCAL_OFFSET = '-03:00';
-
-    /** @var array<string, array{min: float, excellence?: float}> */
-    private const GOAL_TARGETS = [
-        '1' => ['min' => 95],
-        '2' => ['min' => 90],
-        '3' => ['min' => 95],
-        '4' => ['min' => 85],
-        '5' => ['min' => 70, 'excellence' => 95],
-        '6.1' => ['min' => 95],
-        '6.2' => ['min' => 90],
-    ];
-
-    /** @var array<string, array{bar: string, text: string, ink: string}> */
-    private const GOAL_COLORS = [
-        '1' => ['bar' => '#c62828', 'text' => '#ffffff', 'ink' => '#b71c1c'],
-        '2' => ['bar' => '#f2c014', 'text' => '#141a2e', 'ink' => '#8a6a00'],
-        '3' => ['bar' => '#2f4f8f', 'text' => '#ffffff', 'ink' => '#2f4f8f'],
-        '4' => ['bar' => '#13204a', 'text' => '#ffffff', 'ink' => '#13204a'],
-        '5' => ['bar' => '#1f8a5b', 'text' => '#ffffff', 'ink' => '#17704a'],
-        '6.1' => ['bar' => '#f7b267', 'text' => '#141a2e', 'ink' => '#9a5300'],
-        '6.2' => ['bar' => '#e8590c', 'text' => '#ffffff', 'ink' => '#c2410c'],
-    ];
-
-    private const FALLBACK_COLOR = ['bar' => '#25335d', 'text' => '#ffffff', 'ink' => '#25335d'];
 
     /** Mês atual e anteriores no histórico, iguais ao app (`navy` / `chartSoft`). */
     private const BAR_CURRENT = '#25335d';
@@ -125,7 +101,8 @@ class AlaReportService
         $byMonth = [];
         $byGoalMonth = [];
         $evaluationsBySector = [];
-        $monthExpr = "DATE_FORMAT(CONVERT_TZ(evaluations.created_at, '+00:00', '".self::LOCAL_OFFSET."'), '%Y-%m')";
+        $auditFields = EvaluationPeriod::auditFieldIds(array_values(array_unique([...$formIds, ...$overallFormIds])));
+        $monthExpr = 'DATE_FORMAT('.EvaluationPeriod::dateSql($auditFields).", '%Y-%m')";
 
         // Histórico do PDF = todas as respostas dos forms nativos (mesmo critério do KPI Geral).
         if ($scopeIds !== [] && $overallFormIds !== []) {
@@ -175,9 +152,9 @@ class AlaReportService
             1 => $singleGoal['short'],
             default => count($selectedGoals).' metas',
         };
-        [, $singleTarget, $singleColor] = $singleGoal === null ? [null, null, null] : $this->goalMeta($singleGoal);
+        [, $singleTarget, $singleColor] = $singleGoal === null ? [null, null, null] : ReportStyle::goalMeta($singleGoal);
         $barCurrent = $singleColor['bar'] ?? self::BAR_CURRENT;
-        $barPast = $singleColor === null ? self::BAR_PAST : $this->tint($singleColor['bar'], self::PAST_ALPHA);
+        $barPast = $singleColor === null ? self::BAR_PAST : ReportStyle::tint($singleColor['bar'], self::PAST_ALPHA);
 
         if ($scopeIds !== [] && $overallFormIds !== []) {
             Conformity::evaluations($overallFormIds, $utc($refStart), $utc($refEnd))
@@ -208,12 +185,12 @@ class AlaReportService
                     'month' => $ym,
                     'label' => $this->shortMonth($ym),
                     ...$point,
-                    'rate_label' => $this->formatRate($point['rate']),
+                    'rate_label' => ReportStyle::rate($point['rate']),
                 ];
             }
 
             $current = end($history) ?: ['month' => $monthKey, 'label' => $this->shortMonth($monthKey), ...Conformity::withRate(Conformity::EMPTY)];
-            $scopeStanding = $this->standing($current['rate'] ?? null, $singleTarget);
+            $scopeStanding = ReportStyle::standing($current['rate'] ?? null, $singleTarget);
             $evaluations = $singleGoal === null ? ($evaluationsBySector[$sid] ?? 0) : ($goalEvaluations[$sid] ?? 0);
             $goalsOnPage = [];
             foreach ($goals as $goal) {
@@ -221,27 +198,27 @@ class AlaReportService
                 if ($cell['rate'] === null) {
                     continue;
                 }
-                [$number, $target, $color] = $this->goalMeta($goal);
-                $standing = $this->standing($cell['rate'], $target);
+                [$number, $target, $color] = ReportStyle::goalMeta($goal);
+                $standing = ReportStyle::standing($cell['rate'], $target);
                 $icon = $number ?? 'default';
                 $goalsOnPage[] = [
                     'key' => $goal['key'],
                     'short' => $goal['short'],
                     'short_upper' => mb_strtoupper($goal['short'], 'UTF-8'),
                     'name' => $goal['name'],
-                    'title' => $this->goalTitle($goal['name']),
+                    'title' => ReportStyle::goalTitle($goal['name']),
                     'icon' => $icon,
                     'diamond' => GoalDiamondPng::dataUri($color['bar'], $color['text'], $icon),
                     'yes' => $cell['yes'],
                     'no' => $cell['no'],
                     'na' => $cell['na'],
                     'rate' => $cell['rate'],
-                    'rate_label' => $this->formatRate($cell['rate']),
+                    'rate_label' => ReportStyle::rate($cell['rate']),
                     'color' => $color,
                     'target' => $target,
-                    'target_label' => $this->targetLabel($target),
+                    'target_label' => ReportStyle::targetLabel($target),
                     'standing' => $standing,
-                    'standing_label' => $this->standingLabel($standing),
+                    'standing_label' => ReportStyle::standingLabel($standing),
                     'selected' => in_array($goal['key'], $selectedKeys, true),
                 ];
             }
@@ -256,25 +233,25 @@ class AlaReportService
                 'evaluations_label' => number_format($evaluations, 0, ',', '.'),
                 'current' => [
                     ...$current,
-                    'rate_label' => $this->formatRate($current['rate'] ?? null),
+                    'rate_label' => ReportStyle::rate($current['rate'] ?? null),
                 ],
                 'history' => $history,
                 'goals' => $goalsOnPage,
                 'scope_label' => $scopeLabel,
                 'scope_standing' => $scopeStanding,
-                'scope_flag' => $this->flagLabel($scopeStanding, $singleTarget),
+                'scope_flag' => ReportStyle::flagLabel($scopeStanding, $singleTarget),
                 'bar_current' => $barCurrent,
                 'bar_past' => $barPast,
             ];
         }
 
-        $tabSlug = $this->slug($tab->key !== '' ? $tab->key : $tab->name);
+        $tabSlug = ReportStyle::slug($tab->key !== '' ? $tab->key : $tab->name, 'ala');
         $parts = [$tabSlug];
         if (count($sectorIds ?? []) === 1 && $pages !== []) {
-            $parts[] = $this->slug($pages[0]['sector_name']);
+            $parts[] = ReportStyle::slug($pages[0]['sector_name'], 'ala');
         }
         if ($singleGoal !== null) {
-            $parts[] = $this->slug($singleGoal['short']);
+            $parts[] = ReportStyle::slug($singleGoal['short'], 'ala');
         }
         $parts[] = $monthKey;
 
@@ -285,29 +262,8 @@ class AlaReportService
             'months' => $months,
             'filename' => implode('-', $parts).'.pdf',
             'pages' => $pages,
-            'logo' => $this->pngDataUri('logo-cirurgia-branco.png'),
-            'header_bg' => $this->pngDataUri('header-bg.png'),
+            ...ReportStyle::headerAssets(),
         ];
-    }
-
-    private function pngDataUri(string $file): ?string
-    {
-        $png = @file_get_contents(dirname(__DIR__).'/resources/pdf/'.$file);
-
-        return $png === false ? null : 'data:image/png;base64,'.base64_encode($png);
-    }
-
-    /**
-     * @param  array{short: string, name: string}  $goal
-     * @return array{0: ?string, 1: array{min: float, excellence?: float}|null, 2: array{bar: string, text: string, ink: string}}
-     */
-    private function goalMeta(array $goal): array
-    {
-        $number = $this->goalNumber($goal['short'], $goal['name']);
-        $target = $number !== null ? (self::GOAL_TARGETS[$number] ?? null) : null;
-        $color = $number !== null ? (self::GOAL_COLORS[$number] ?? self::FALLBACK_COLOR) : self::FALLBACK_COLOR;
-
-        return [$number, $target, $color];
     }
 
     /**
@@ -342,48 +298,6 @@ class AlaReportService
             ->all();
     }
 
-    /** Status + limite relevante, como `goalFlagLabel` no app ("Na meta · ≥ 95%"). */
-    private function flagLabel(?string $standing, ?array $target): ?string
-    {
-        if ($standing === null || $target === null) {
-            return null;
-        }
-        $line = $standing === 'excellence' && isset($target['excellence']) ? $target['excellence'] : $target['min'];
-
-        return $this->standingLabel($standing).' · ≥ '.$line.'%';
-    }
-
-    /** Mistura a cor com branco: Dompdf não aplica `opacity` de forma confiável. */
-    private function tint(string $hex, float $alpha): string
-    {
-        $hex = ltrim($hex, '#');
-        $out = '#';
-        foreach ([0, 2, 4] as $offset) {
-            $channel = hexdec(substr($hex, $offset, 2));
-            $out .= sprintf('%02x', (int) round($channel * $alpha + 255 * (1 - $alpha)));
-        }
-
-        return $out;
-    }
-
-    private function goalNumber(string $short, string $name): ?string
-    {
-        foreach ([$short, $name] as $label) {
-            if (preg_match('/meta\s*(\d+(?:\.\d+)?)/iu', $label, $match) === 1) {
-                return $match[1];
-            }
-        }
-
-        return null;
-    }
-
-    private function goalTitle(string $name): string
-    {
-        $parts = preg_split('/\s+-\s+/u', $name, 2);
-
-        return $parts !== false && count($parts) > 1 ? $parts[1] : $name;
-    }
-
     /** "2026-07" → "jul/26" — igual ao app. */
     private function shortMonth(string $month): string
     {
@@ -399,67 +313,5 @@ class AlaReportService
         [$year, $value] = array_pad(explode('-', $month, 2), 2, '');
 
         return $value.'/'.$year;
-    }
-
-    private function formatRate(?float $rate): string
-    {
-        if ($rate === null) {
-            return '—';
-        }
-
-        return number_format($rate, 1, ',', '.').'%';
-    }
-
-    /**
-     * @param  array{min: float, excellence?: float}|null  $target
-     */
-    private function targetLabel(?array $target): ?string
-    {
-        if ($target === null) {
-            return null;
-        }
-        if (isset($target['excellence'])) {
-            return 'mín. '.$target['min'].'% · excel. '.$target['excellence'].'%';
-        }
-
-        return '≥ '.$target['min'].'%';
-    }
-
-    /**
-     * @param  array{min: float, excellence?: float}|null  $target
-     */
-    private function standing(?float $rate, ?array $target): ?string
-    {
-        if ($rate === null || $target === null) {
-            return null;
-        }
-        if (isset($target['excellence']) && $rate >= $target['excellence']) {
-            return 'excellence';
-        }
-        if ($rate >= $target['min']) {
-            return isset($target['excellence']) ? 'minimum' : 'met';
-        }
-
-        return 'below';
-    }
-
-    private function standingLabel(?string $standing): ?string
-    {
-        return match ($standing) {
-            'excellence' => 'Excelência',
-            'minimum' => 'Mínima',
-            'met' => 'Na meta',
-            'below' => 'Abaixo',
-            default => null,
-        };
-    }
-
-    private function slug(string $name): string
-    {
-        $slug = strtolower(iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $name) ?: $name);
-        $slug = preg_replace('/[^a-z0-9]+/', '-', $slug) ?? 'ala';
-        $slug = trim($slug, '-');
-
-        return $slug !== '' ? $slug : 'ala';
     }
 }

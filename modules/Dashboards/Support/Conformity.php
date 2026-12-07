@@ -197,12 +197,13 @@ final class Conformity
      */
     public static function evaluations(array $formIds, CarbonInterface $from, CarbonInterface $to): Builder
     {
-        return DB::table('evaluations')
+        $query = DB::table('evaluations')
             ->whereIn('evaluations.form_id', $formIds)
             ->where('evaluations.status', 'saved')
             ->whereNotNull('evaluations.confirmed_at')
-            ->whereNull('evaluations.deleted_at')
-            ->whereBetween('evaluations.created_at', [$from, $to]);
+            ->whereNull('evaluations.deleted_at');
+
+        return EvaluationPeriod::constrain($query, $formIds, $from, $to);
     }
 
     /**

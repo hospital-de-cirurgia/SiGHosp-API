@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Modules\Dashboards\Models\Dashboard;
 use Modules\Dashboards\Models\DashboardTab;
+use Modules\Dashboards\Support\EvaluationPeriod;
 use Modules\Formularios\Models\Evaluation;
 use Modules\Formularios\Models\FormIdentificationField;
 use Modules\Formularios\Models\Question;
@@ -188,16 +189,14 @@ final class ScihHygieneTab implements TabType
         if (($auditDate['type'] ?? null) === 'field') {
             $fromDate = CarbonImmutable::instance($from)->setTimezone('America/Sao_Paulo')->toDateString();
             $toDate = CarbonImmutable::instance($to)->setTimezone('America/Sao_Paulo')->toDateString();
+            $dateSql = EvaluationPeriod::auditValueSql();
 
             return $query->whereExists(fn ($subquery) => $subquery
                 ->selectRaw('1')
                 ->from('evaluation_identification_values')
                 ->whereColumn('evaluation_identification_values.evaluation_id', 'evaluations.id')
                 ->where('evaluation_identification_values.field_id', $auditDate['id'])
-                ->whereRaw(
-                    "STR_TO_DATE(evaluation_identification_values.value, '%d/%m/%Y') BETWEEN ? AND ?",
-                    [$fromDate, $toDate],
-                ));
+                ->whereRaw("{$dateSql} >= ? AND {$dateSql} <= ?", [$fromDate, $toDate]));
         }
 
         return $query->whereBetween('created_at', [$from, $to]);

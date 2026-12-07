@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Modules\Dashboards\Models\Dashboard;
 use Modules\Dashboards\Models\DashboardTab;
 use Modules\Dashboards\Support\Conformity;
+use Modules\Dashboards\Support\EvaluationPeriod;
 use Modules\Formularios\Models\Question;
 use Modules\Formularios\Models\Sector;
 
@@ -26,8 +27,6 @@ final class IndicatorAnalysisTab implements TabType
     public const TYPE = 'indicator_analysis';
 
     private const LOCAL_TZ = 'America/Sao_Paulo';
-
-    private const LOCAL_OFFSET = '-03:00';
 
     public function build(Dashboard $dashboard, DashboardTab $tab, CarbonInterface $from, CarbonInterface $to, Request $request): array
     {
@@ -61,7 +60,8 @@ final class IndicatorAnalysisTab implements TabType
         $historyEnd = CarbonImmutable::instance($to)->setTimezone(self::LOCAL_TZ);
         $utc = fn (CarbonImmutable $date) => $date->utc();
 
-        $month = "DATE_FORMAT(CONVERT_TZ(evaluations.created_at, '+00:00', '".self::LOCAL_OFFSET."'), '%Y-%m')";
+        $auditFields = EvaluationPeriod::auditFieldIds(array_values(array_unique([...$formIds, ...$overallFormIds])));
+        $month = 'DATE_FORMAT('.EvaluationPeriod::dateSql($auditFields).", '%Y-%m')";
 
         $byMonth = $overallFormIds === [] ? collect() : Conformity::evaluations($overallFormIds, $from, $to)
             ->when($sectorIds !== [], fn ($query) => $query->whereIn('evaluations.sector_id', $sectorIds))

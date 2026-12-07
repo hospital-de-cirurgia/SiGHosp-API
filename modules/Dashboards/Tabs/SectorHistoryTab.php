@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Modules\Dashboards\Models\Dashboard;
 use Modules\Dashboards\Models\DashboardTab;
 use Modules\Dashboards\Support\Conformity;
+use Modules\Dashboards\Support\EvaluationPeriod;
 use Modules\Dashboards\Support\TabScope;
 use Modules\Formularios\Models\Question;
 
@@ -23,8 +24,6 @@ final class SectorHistoryTab implements TabType
     public const TYPE = 'sector_history';
 
     private const LOCAL_TZ = 'America/Sao_Paulo';
-
-    private const LOCAL_OFFSET = '-03:00';
 
     public function build(Dashboard $dashboard, DashboardTab $tab, CarbonInterface $from, CarbonInterface $to, Request $request): array
     {
@@ -54,9 +53,11 @@ final class SectorHistoryTab implements TabType
 
         // "Todas as metas" soma todas as respostas dos forms do escopo (inclui risco).
         // Cada meta traz a própria série: o app troca de meta sem nova ida ao servidor.
+        // Higiene (form com data auditoria) entra no mês da auditoria, como no BI.
         $byMonth = [];
         $byGoalMonth = [];
-        $month = "DATE_FORMAT(CONVERT_TZ(evaluations.created_at, '+00:00', '".self::LOCAL_OFFSET."'), '%Y-%m')";
+        $auditFields = EvaluationPeriod::auditFieldIds(array_values(array_unique([...$formIds, ...$overallFormIds])));
+        $month = 'DATE_FORMAT('.EvaluationPeriod::dateSql($auditFields).", '%Y-%m')";
         if ($scopeIds !== []) {
             if ($overallFormIds !== []) {
                 $rollup = Conformity::answerRollup($overallFormIds, $utc($historyStart), $utc($refEnd), ["{$month} AS ym"], $scopeIds);

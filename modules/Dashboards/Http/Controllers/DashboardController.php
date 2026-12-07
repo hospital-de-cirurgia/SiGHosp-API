@@ -13,6 +13,10 @@ use Modules\Dashboards\Http\Resources\DashboardTabResource;
 use Modules\Dashboards\Models\Dashboard;
 use Modules\Dashboards\Services\AlaReportService;
 use Modules\Dashboards\Services\DashboardService;
+use Modules\Dashboards\Services\GeralReportService;
+use Modules\Dashboards\Tabs\GoalsBySectorTab;
+use Modules\Dashboards\Tabs\SectorHistoryTab;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class DashboardController extends Controller
 {
@@ -51,9 +55,15 @@ class DashboardController extends Controller
         ExportAlaPdfRequest $request,
         Dashboard $dashboard,
         string $key,
-        AlaReportService $reports,
+        DashboardService $dashboards,
     ): Response {
         $this->authorize('export', $dashboard);
+
+        $reports = match ($dashboards->resolveTab($dashboard, $key)->type) {
+            SectorHistoryTab::TYPE => app(AlaReportService::class),
+            GoalsBySectorTab::TYPE => app(GeralReportService::class),
+            default => throw new NotFoundHttpException,
+        };
 
         return $reports->download($dashboard, $key, $request);
     }

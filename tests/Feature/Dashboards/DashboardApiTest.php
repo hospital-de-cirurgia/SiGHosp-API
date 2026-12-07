@@ -73,7 +73,7 @@ class DashboardApiTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_pdf_on_non_alas_tab_returns_404(): void
+    public function test_geral_pdf_export_returns_pdf(): void
     {
         $admin = $this->actingAsAdmin();
         $form = $this->makeForm($admin);
@@ -81,7 +81,23 @@ class DashboardApiTest extends TestCase
 
         Sanctum::actingAs($admin);
 
-        $this->getJson("/api/v1/dashboards/{$dashboard->id}/tabs/geral/pdf")
+        $response = $this->get("/api/v1/dashboards/{$dashboard->id}/tabs/geral/pdf");
+
+        $response->assertOk();
+        $this->assertStringContainsString('application/pdf', (string) $response->headers->get('content-type'));
+        $this->assertGreaterThan(1000, strlen($response->getContent()));
+        $this->assertStringContainsString('geral-', (string) $response->headers->get('content-disposition'));
+    }
+
+    public function test_pdf_on_unknown_tab_returns_404(): void
+    {
+        $admin = $this->actingAsAdmin();
+        $form = $this->makeForm($admin);
+        $dashboard = $this->makeDashboard($admin, $form);
+
+        Sanctum::actingAs($admin);
+
+        $this->getJson("/api/v1/dashboards/{$dashboard->id}/tabs/inexistente/pdf")
             ->assertNotFound();
     }
 }
