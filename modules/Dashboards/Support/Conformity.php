@@ -197,25 +197,32 @@ final class Conformity
      */
     public static function evaluations(array $formIds, CarbonInterface $from, CarbonInterface $to): Builder
     {
-        // Formulários com "data auditoria" (ex.: higiene) entram no BI mesmo Pendente
-        // (saved sem confirmed_at). Os demais checklists exigem confirmação.
-        $auditFormIds = array_map('intval', array_keys(EvaluationPeriod::auditFieldIds($formIds)));
-        $confirmedFormIds = array_values(array_diff(array_map('intval', $formIds), $auditFormIds));
+        // Higiene (form 18 / data auditoria): só lançadas (saved), sem exigir confirmed_at.
+        // Demais checklists do painel continuam exigindo confirmação.
+        $launchedOnlyFormIds = array_values(array_unique(array_merge(
+            [18],
+            array_map('intval', array_keys(EvaluationPeriod::auditFieldIds($formIds))),
+        )));
+        $launchedOnlyFormIds = array_values(array_intersect(
+            array_map('intval', $formIds),
+            $launchedOnlyFormIds,
+        ));
+        $confirmedFormIds = array_values(array_diff(array_map('intval', $formIds), $launchedOnlyFormIds));
 
         $query = DB::table('evaluations')
             ->whereIn('evaluations.form_id', $formIds)
             ->where('evaluations.status', 'saved')
             ->whereNull('evaluations.deleted_at')
-            ->where(function ($builder) use ($auditFormIds, $confirmedFormIds): void {
+            ->where(function ($builder) use ($launchedOnlyFormIds, $confirmedFormIds): void {
                 if ($confirmedFormIds !== []) {
                     $builder->where(function ($confirmed) use ($confirmedFormIds): void {
                         $confirmed->whereIn('evaluations.form_id', $confirmedFormIds)
                             ->whereNotNull('evaluations.confirmed_at');
                     });
                 }
-                if ($auditFormIds !== []) {
+                if ($launchedOnlyFormIds !== []) {
                     $method = $confirmedFormIds !== [] ? 'orWhereIn' : 'whereIn';
-                    $builder->{$method}('evaluations.form_id', $auditFormIds);
+                    $builder->{$method}('evaluations.form_id', $launchedOnlyFormIds);
                 }
             });
 

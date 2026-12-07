@@ -119,7 +119,7 @@ class EvaluationService
             return $make();
         }
 
-        return Cache::remember('formularios.evaluation.summary.'.$user->id, 20, $make);
+        return Cache::remember('formularios.evaluation.summary.'.$user->id.'.'.hash('sha256', implode(',', Form::idsVisibleTo($user))), 20, $make);
     }
 
     /**
@@ -255,6 +255,8 @@ class EvaluationService
                 'patient_name' => $promoted['patient_name'],
                 'attendance_number' => $promoted['attendance_number'],
                 'status' => $status,
+                'confirmed_at' => null,
+                'confirmed_by' => null,
             ])->save();
 
             if (array_key_exists('identification', $data) || array_key_exists('patient_name', $data) || array_key_exists('attendance_number', $data) || array_key_exists('sector_id', $data)) {
@@ -597,6 +599,7 @@ class EvaluationService
                 foreach ($items as $item) {
                     if (is_bool($item)) {
                         $on = $on || $item;
+
                         continue;
                     }
                     $token = mb_strtolower(trim((string) $item));

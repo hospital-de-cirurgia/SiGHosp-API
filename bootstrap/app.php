@@ -2,7 +2,6 @@
 
 use App\Exceptions\DomainException;
 use App\Http\Middleware\EnsureModuleAccess;
-use App\Http\Middleware\LiftBearerFromQuery;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -23,9 +22,6 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->api(prepend: [
-            LiftBearerFromQuery::class,
-        ]);
         $middleware->alias([
             'module' => EnsureModuleAccess::class,
         ]);

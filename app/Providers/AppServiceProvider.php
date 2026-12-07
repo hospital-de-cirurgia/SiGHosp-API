@@ -49,6 +49,17 @@ class AppServiceProvider extends ServiceProvider
 
     private function configureRateLimiting(): void
     {
+        RateLimiter::for('module-api', fn (Request $request) => Limit::perMinute(180)->by('module|'.$request->user()->id));
+        RateLimiter::for('dashboard-pdf', fn (Request $request) => Limit::perMinute(6)->by('pdf|'.$request->user()->id));
+        RateLimiter::for('dashboard-tabs', function (Request $request) {
+            $limits = [Limit::perMinute(60)->by('tabs|'.$request->user()->id)];
+            if ($request->boolean('fresh')) {
+                $limits[] = Limit::perMinute(6)->by('refresh|'.$request->user()->id);
+            }
+
+            return $limits;
+        });
+
         // Login: 5/min por usuário+IP e 20/min por IP (mitiga spray e força bruta).
         RateLimiter::for('login', function (Request $request) {
             $username = Str::lower(Str::transliterate((string) $request->input('username', '')));
@@ -60,4 +71,3 @@ class AppServiceProvider extends ServiceProvider
         });
     }
 }
-

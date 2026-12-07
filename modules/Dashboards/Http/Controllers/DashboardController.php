@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Modules\Dashboards\Http\Requests\DashboardTabRequest;
 use Modules\Dashboards\Http\Requests\ExportAlaPdfRequest;
 use Modules\Dashboards\Http\Resources\DashboardResource;
@@ -65,6 +66,14 @@ class DashboardController extends Controller
             default => throw new NotFoundHttpException,
         };
 
-        return $reports->download($dashboard, $key, $request);
+        $lock = Cache::lock('dashboard.pdf.user.'.$request->user()->id, 180);
+        abort_unless($lock->get(), 429, 'Já existe um relatório sendo gerado. Aguarde e tente novamente.');
+
+        try {
+            return $reports->download($dashboard, $key, $request)
+                ->header('Cache-Control', 'private, no-store');
+        } finally {
+            $lock->release();
+        }
     }
 }

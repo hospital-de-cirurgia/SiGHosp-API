@@ -21,7 +21,7 @@ abstract class ModuleServiceProvider extends ServiceProvider
 
         if (is_file($path.'/routes/api.php') && ! $this->app->routesAreCached()) {
             Route::prefix("api/v1/{$prefix}")
-                ->middleware(['api', 'auth:sanctum', "module:{$this->module}"])
+                ->middleware(['api', 'auth:sanctum', "module:{$this->module}", 'throttle:module-api'])
                 ->group($path.'/routes/api.php');
         }
     }

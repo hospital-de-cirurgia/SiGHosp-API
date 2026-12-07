@@ -9,7 +9,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Support\Facades\Cache;
 
 class Form extends Model
 {
@@ -125,13 +124,7 @@ class Form extends Model
      */
     public static function idsVisibleTo(User $user): array
     {
-        $resolve = fn () => static::query()->visibleTo($user)->pluck('id')->map(fn ($id) => (int) $id)->all();
-
-        if (app()->runningUnitTests()) {
-            return $resolve();
-        }
-
-        return Cache::remember('formularios.forms.visible.'.$user->id, 30, $resolve);
+        return static::query()->visibleTo($user)->pluck('id')->map(fn ($id) => (int) $id)->all();
     }
 
     public function scopeVisibleTo(Builder $query, User $user): Builder

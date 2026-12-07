@@ -53,10 +53,6 @@ class AlaReportService
 
         $pdf = Pdf::loadView('dashboards::pdf.ala-report', $report)->setPaper('a4', 'landscape');
 
-        if ($request->query('token')) {
-            return $pdf->stream($report['filename']);
-        }
-
         return $pdf->download($report['filename']);
     }
 

@@ -29,7 +29,6 @@ final class ScihHygieneTab implements TabType
         'indication' => ['indicação', 'indicacao'],
         'shift' => ['turno'],
         'adherence' => ['adesão de higiene das mãos', 'higienização das mãos', 'higienizacao das maos'],
-        'accessories' => ['utilização de adornos', 'utilizacao de adornos', 'adornos'],
         'technique' => ['executou a técnica correta', 'executou a tecnica correta', 'técnica correta', 'tecnica correta'],
         'observation' => ['profissional observador', 'observação profissional', 'observacao profissional'],
     ];
@@ -86,7 +85,6 @@ final class ScihHygieneTab implements TabType
             'by_sector' => [],
             'categories' => [],
             'shifts' => [],
-            'accessories' => [],
             'indications' => [],
             'actions' => [],
         ];
@@ -132,7 +130,6 @@ final class ScihHygieneTab implements TabType
                     $indicationValues = $this->valuesFor($evaluation, $mapping['indication']);
                     $this->addCounts($counts['categories'], $categoryValues);
                     $this->addCounts($counts['shifts'], $this->valuesFor($evaluation, $mapping['shift']));
-                    $this->addCounts($counts['accessories'], $this->valuesFor($evaluation, $mapping['accessories']));
                     $this->addCounts($counts['indications'], $indicationValues);
                     foreach ($actionValues as $action) {
                         $counts['actions'][$action] ??= ['count' => 0, 'indications' => []];
@@ -175,7 +172,6 @@ final class ScihHygieneTab implements TabType
             'by_sector' => $bySector,
             'categories' => $this->distribution($counts['categories']),
             'shifts' => $this->distribution($counts['shifts']),
-            'accessories' => $this->distribution($counts['accessories']),
             'technique' => $this->withRate($counts['technique']),
             'indications' => $this->distribution($counts['indications']),
             'actions' => $this->actionDistribution($counts['actions']),
@@ -186,7 +182,7 @@ final class ScihHygieneTab implements TabType
 
     private function baseEvaluations(array $formIds, CarbonInterface $from, CarbonInterface $to, ?array $auditDate = null): Builder
     {
-        // BI conta Pendente (saved sem confirmed_at) nas avaliações de higiene.
+        // SCIH higiene: apenas lançadas (status saved). Não exige confirmed_at.
         $query = Evaluation::query()
             ->whereIn('form_id', $formIds)
             ->where('status', 'saved');

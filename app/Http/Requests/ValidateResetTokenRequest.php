@@ -15,7 +15,7 @@ class ValidateResetTokenRequest extends FormRequest
     {
         return [
             'token' => ['required', 'string'],
-            'email' => ['required', 'email'],
+            'email' => ['bail', 'required', 'string', 'max:254', 'email'],
         ];
     }
 

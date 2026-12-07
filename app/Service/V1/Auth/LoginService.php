@@ -24,7 +24,7 @@ class LoginService
         $user->tokens()->where('name', 'web')->delete();
 
         return [
-            'token' => $user->createToken('web')->plainTextToken,
+            'token' => $user->createToken('web', ['*'], now()->addMinutes((int) config('sanctum.expiration')))->plainTextToken,
             'user' => $user,
         ];
     }

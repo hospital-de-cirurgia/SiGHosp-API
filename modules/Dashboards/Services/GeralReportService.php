@@ -44,10 +44,6 @@ class GeralReportService
         $report = $this->build($dashboard, $this->dashboards->tab($dashboard, $key, $request));
         $pdf = Pdf::loadView('dashboards::pdf.geral-report', $report)->setPaper('a4', 'portrait');
 
-        if ($request->query('token')) {
-            return $pdf->stream($report['filename']);
-        }
-
         return $pdf->download($report['filename']);
     }
 

@@ -4,6 +4,7 @@ namespace Modules\Formularios\Services;
 
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Modules\Formularios\Models\Evaluation;
 use Modules\Formularios\Models\Form;
@@ -11,7 +12,7 @@ use Modules\Formularios\Models\Form;
 class OverviewService
 {
     /**
-     * @return array{recent: \Illuminate\Support\Collection, last_draft: Evaluation|null, summary: array<string, int>}
+     * @return array{recent: Collection, last_draft: Evaluation|null, summary: array<string, int>}
      */
     public function build(User $user): array
     {
@@ -80,6 +81,6 @@ class OverviewService
             return $make();
         }
 
-        return Cache::remember('formularios.overview.counts.'.$user->id, 20, $make);
+        return Cache::remember('formularios.overview.counts.'.$user->id.'.'.hash('sha256', implode(',', Form::idsVisibleTo($user))), 20, $make);
     }
 }
