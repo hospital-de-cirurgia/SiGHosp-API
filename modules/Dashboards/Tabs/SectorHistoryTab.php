@@ -130,18 +130,22 @@ final class SectorHistoryTab implements TabType
             'by_goal' => array_values(array_map(
                 function (array $goal) use ($byGoal, $byGoalMonth, $historyStart, $refStart, $evalsFor) {
                     $series = [];
+                    $useEvalDenom = Conformity::usesEvaluationDenominator($goal);
+                    $refEvals = $evalsFor[$goal['key']] ?? 0;
                     for ($cursor = $historyStart; $cursor <= $refStart; $cursor = $cursor->addMonth()) {
                         $ym = $cursor->format('Y-m');
-                        $series[] = ['month' => $ym, ...Conformity::withRate($byGoalMonth[$goal['key']][$ym] ?? Conformity::EMPTY)];
+                        // Histórico Meta 5: só o mês de referência tem contagem de avaliações pronta.
+                        $denom = $useEvalDenom && $ym === $refStart->format('Y-m') ? $refEvals : null;
+                        $series[] = ['month' => $ym, ...Conformity::withRate($byGoalMonth[$goal['key']][$ym] ?? Conformity::EMPTY, $denom)];
                     }
 
                     return [
                         'key' => $goal['key'],
                         'short' => $goal['short'],
                         'name' => $goal['name'],
-                        ...Conformity::withRate($byGoal[$goal['key']] ?? Conformity::EMPTY),
+                        ...Conformity::withRate($byGoal[$goal['key']] ?? Conformity::EMPTY, $useEvalDenom ? $refEvals : null),
                         'history' => $series,
-                        'evaluations' => $evalsFor[$goal['key']] ?? 0,
+                        'evaluations' => $refEvals,
                     ];
                 },
                 $goals,

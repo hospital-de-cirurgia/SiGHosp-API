@@ -91,6 +91,13 @@ final class GoalsBySectorTab implements TabType
             $sectors = [];
             $sum = Conformity::EMPTY;
             $goalForms = array_keys($formsByGoal[$key] ?? []);
+            $goalEvals = 0;
+            foreach ($goalForms as $formId) {
+                foreach ($evalsByFormSector[$formId] ?? [] as $count) {
+                    $goalEvals += $count;
+                }
+            }
+            $useEvalDenom = Conformity::usesEvaluationDenominator($goal);
             foreach ($tally[$key] ?? [] as $sector => $cell) {
                 $sector = (string) $sector;
                 $sum = Conformity::add($sum, $cell);
@@ -104,13 +111,17 @@ final class GoalsBySectorTab implements TabType
                 $sectors[] = [
                     'id' => $sector === '' ? null : (int) $sector,
                     'name' => $sector === '' ? 'Sem setor' : (string) ($sectorNames[(int) $sector] ?? "Setor {$sector}"),
-                    ...Conformity::withRate($cell),
+                    ...Conformity::withRate($cell, $useEvalDenom ? $sectorEvals : null),
                     'evaluations' => $sectorEvals,
                 ];
             }
             usort($sectors, fn (array $a, array $b) => strnatcasecmp($a['name'], $b['name']));
 
-            $payload[] = [...$goal, ...Conformity::withRate($sum), 'sectors' => $sectors];
+            $payload[] = [
+                ...$goal,
+                ...Conformity::withRate($sum, $useEvalDenom ? $goalEvals : null),
+                'sectors' => $sectors,
+            ];
         }
 
         // KPI geral = todas as respostas dos forms nativos (BI: 1+28), não só grupos Meta*.

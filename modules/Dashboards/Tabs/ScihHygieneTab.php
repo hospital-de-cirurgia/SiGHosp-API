@@ -109,6 +109,9 @@ final class ScihHygieneTab implements TabType
                         'adherence' => ['yes' => 0, 'no' => 0, 'na' => 0],
                     ];
                     $counts['monthly'][$month]['evaluations']++;
+                    $sectorKey = (string) ($evaluation->sector_id ?? '');
+                    $counts['by_sector'][$sectorKey] ??= ['yes' => 0, 'no' => 0, 'na' => 0, 'evaluations' => 0];
+                    $counts['by_sector'][$sectorKey]['evaluations']++;
 
                     $actionValues = $this->valuesFor($evaluation, $mapping['action']);
                     $adherence = $mapping['adherence'] !== null
@@ -117,8 +120,6 @@ final class ScihHygieneTab implements TabType
                     if ($adherence !== null) {
                         $counts['adherence'][$adherence]++;
                         $counts['monthly'][$month]['adherence'][$adherence]++;
-                        $sectorKey = (string) ($evaluation->sector_id ?? '');
-                        $counts['by_sector'][$sectorKey] ??= ['yes' => 0, 'no' => 0, 'na' => 0];
                         $counts['by_sector'][$sectorKey][$adherence]++;
                     }
 
@@ -145,10 +146,13 @@ final class ScihHygieneTab implements TabType
 
         $bySector = [];
         foreach ($counts['by_sector'] as $id => $tally) {
+            $evaluations = (int) ($tally['evaluations'] ?? 0);
+            unset($tally['evaluations']);
             $bySector[] = [
                 'id' => $id !== '' ? (int) $id : null,
                 'name' => $id !== '' ? (string) ($sectors->firstWhere('id', (int) $id)?->name ?? 'Ala sem cadastro') : 'Sem ala',
-                ...$this->withRate($tally),
+                ...$this->withRate($tally, $evaluations),
+                'evaluations' => $evaluations,
             ];
         }
         usort($bySector, fn (array $left, array $right): int => strnatcasecmp($left['name'], $right['name']));
@@ -162,11 +166,12 @@ final class ScihHygieneTab implements TabType
                 ->map(fn (array $bucket, string $month): array => [
                     'month' => $month,
                     'evaluations' => $bucket['evaluations'],
-                    'adherence' => $this->withRate($bucket['adherence']),
+                    // BI: [hig] / [Avaliacoes Higiene Maos]
+                    'adherence' => $this->withRate($bucket['adherence'], $bucket['evaluations']),
                 ])
                 ->values()
                 ->all(),
-            'adherence' => $this->withRate($counts['adherence']),
+            'adherence' => $this->withRate($counts['adherence'], $counts['evaluations']),
             'by_sector' => $bySector,
             'categories' => $this->distribution($counts['categories']),
             'shifts' => $this->distribution($counts['shifts']),
@@ -295,8 +300,21 @@ final class ScihHygieneTab implements TabType
         }
     }
 
-    private function withRate(array $tally): array
+    /**
+     * @param  array{yes: int, no: int, na: int}  $tally
+     * @return array{yes: int, no: int, na: int, rate: float|null}
+     */
+    private function withRate(array $tally, ?int $evaluations = null): array
     {
+        // Adesão (com $evaluations): yes / avaliações, como no BI.
+        // Técnica e demais: yes / (yes+no).
+        if ($evaluations !== null) {
+            return [
+                ...$tally,
+                'rate' => $evaluations > 0 ? round($tally['yes'] * 100 / $evaluations, 1) : null,
+            ];
+        }
+
         $base = $tally['yes'] + $tally['no'];
 
         return [

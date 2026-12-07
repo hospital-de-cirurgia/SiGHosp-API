@@ -180,7 +180,10 @@ class AlaReportService
                         $cell = Conformity::add($cell, $byGoalMonth[$sid][$key][$ym] ?? Conformity::EMPTY);
                     }
                 }
-                $point = Conformity::withRate($cell);
+                $evalDenom = ($singleGoal !== null && Conformity::usesEvaluationDenominator($singleGoal) && $ym === $monthKey)
+                    ? ($goalEvaluations[$sid] ?? 0)
+                    : null;
+                $point = Conformity::withRate($cell, $evalDenom);
                 $history[] = [
                     'month' => $ym,
                     'label' => $this->shortMonth($ym),
@@ -194,7 +197,11 @@ class AlaReportService
             $evaluations = $singleGoal === null ? ($evaluationsBySector[$sid] ?? 0) : ($goalEvaluations[$sid] ?? 0);
             $goalsOnPage = [];
             foreach ($goals as $goal) {
-                $cell = Conformity::withRate($byGoalMonth[$sid][$goal['key']][$monthKey] ?? Conformity::EMPTY);
+                // Meta 5 no PDF só usa denominador de avaliações quando o filtro é essa meta.
+                $goalDenom = ($singleGoal !== null && Conformity::usesEvaluationDenominator($goal))
+                    ? ($goalEvaluations[$sid] ?? 0)
+                    : null;
+                $cell = Conformity::withRate($byGoalMonth[$sid][$goal['key']][$monthKey] ?? Conformity::EMPTY, $goalDenom);
                 if ($cell['rate'] === null) {
                     continue;
                 }

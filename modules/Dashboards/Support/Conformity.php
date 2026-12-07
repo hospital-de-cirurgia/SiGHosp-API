@@ -319,12 +319,29 @@ final class Conformity
     }
 
     /**
+     * Taxa padrão: conforme ÷ (conforme + não conforme).
+     * Com `$evaluations`, usa o critério do BI de adesão à higiene: conforme ÷ avaliações
+     * (`[hig] / [Avaliacoes Higiene Maos]`), incluindo fichas sem resposta classificada.
+     *
      * @param  array{yes: int, no: int, na: int}  $cell
      * @return array{yes: int, no: int, na: int, rate: float|null}
      */
-    public static function withRate(array $cell): array
+    public static function withRate(array $cell, ?int $evaluations = null): array
     {
-        return [...$cell, 'rate' => AnswerTone::rate($cell['yes'], $cell['no'])];
+        $rate = $evaluations !== null
+            ? ($evaluations > 0 ? round($cell['yes'] * 100 / $evaluations, 1) : null)
+            : AnswerTone::rate($cell['yes'], $cell['no']);
+
+        return [...$cell, 'rate' => $rate];
+    }
+
+    /** Meta 5 / higiene: denominador = nº de avaliações (DAX do BI), não yes+no. */
+    public static function usesEvaluationDenominator(array $goal): bool
+    {
+        $label = trim(($goal['short'] ?? '').' '.($goal['name'] ?? ''));
+
+        return preg_match('/^meta\s*5\b/iu', $label) === 1
+            || preg_match('/higiene\s+das\s+m[aã]os/iu', $label) === 1;
     }
 
     /**
