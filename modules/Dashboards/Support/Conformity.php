@@ -197,11 +197,27 @@ final class Conformity
      */
     public static function evaluations(array $formIds, CarbonInterface $from, CarbonInterface $to): Builder
     {
+        // Formulários com "data auditoria" (ex.: higiene) entram no BI mesmo Pendente
+        // (saved sem confirmed_at). Os demais checklists exigem confirmação.
+        $auditFormIds = array_map('intval', array_keys(EvaluationPeriod::auditFieldIds($formIds)));
+        $confirmedFormIds = array_values(array_diff(array_map('intval', $formIds), $auditFormIds));
+
         $query = DB::table('evaluations')
             ->whereIn('evaluations.form_id', $formIds)
             ->where('evaluations.status', 'saved')
-            ->whereNotNull('evaluations.confirmed_at')
-            ->whereNull('evaluations.deleted_at');
+            ->whereNull('evaluations.deleted_at')
+            ->where(function ($builder) use ($auditFormIds, $confirmedFormIds): void {
+                if ($confirmedFormIds !== []) {
+                    $builder->where(function ($confirmed) use ($confirmedFormIds): void {
+                        $confirmed->whereIn('evaluations.form_id', $confirmedFormIds)
+                            ->whereNotNull('evaluations.confirmed_at');
+                    });
+                }
+                if ($auditFormIds !== []) {
+                    $method = $confirmedFormIds !== [] ? 'orWhereIn' : 'whereIn';
+                    $builder->{$method}('evaluations.form_id', $auditFormIds);
+                }
+            });
 
         return EvaluationPeriod::constrain($query, $formIds, $from, $to);
     }

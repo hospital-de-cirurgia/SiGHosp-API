@@ -186,10 +186,10 @@ final class ScihHygieneTab implements TabType
 
     private function baseEvaluations(array $formIds, CarbonInterface $from, CarbonInterface $to, ?array $auditDate = null): Builder
     {
+        // BI conta Pendente (saved sem confirmed_at) nas avaliações de higiene.
         $query = Evaluation::query()
             ->whereIn('form_id', $formIds)
-            ->where('status', 'saved')
-            ->whereNotNull('confirmed_at');
+            ->where('status', 'saved');
 
         if (($auditDate['type'] ?? null) === 'field') {
             $fromDate = CarbonImmutable::instance($from)->setTimezone('America/Sao_Paulo')->toDateString();
