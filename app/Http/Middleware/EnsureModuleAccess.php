@@ -14,7 +14,13 @@ class EnsureModuleAccess
     public function handle(Request $request, Closure $next, string $module): Response
     {
         abort_if($this->modules->find($module) === null, 404, 'Módulo não encontrado.');
-        abort_unless($request->user()?->canAccessModule($module), 403, 'Você não possui acesso a este módulo.');
+
+        $user = $request->user();
+        $allowed = $user && (
+            $user->canAccessModule($module)
+            || ($module === 'admin' && $user->isAdmin())
+        );
+        abort_unless($allowed, 403, 'Você não possui acesso a este módulo.');
 
         return $next($request);
     }

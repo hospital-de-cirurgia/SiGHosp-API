@@ -1,13 +1,22 @@
 <?php
 
+use Modules\Admin\Providers\AdminServiceProvider;
 use Modules\Dashboards\Providers\DashboardsServiceProvider;
 use Modules\Formularios\Providers\FormulariosServiceProvider;
 
 
 return [
+    'admin' => [
+        'name' => 'Administração',
+        'description' => 'Contas de acesso, papéis e permissões',
+        'icon' => 'shield',
+        'prefix' => 'admin',
+        'provider' => AdminServiceProvider::class,
+        'enabled' => (bool) env('MODULE_ADMIN_ENABLED', true),
+    ],
     'formularios' => [
         'name' => 'Formulários',
-        'description' => 'Modelos, registros e respostas por setor.',
+        'description' => 'Avaliações e modelos por setor',
         'icon' => 'clipboard-check',
         'prefix' => 'formularios',
         'provider' => FormulariosServiceProvider::class,
@@ -15,7 +24,7 @@ return [
     ],
     'dashboards' => [
         'name' => 'Dashboards',
-        'description' => 'Painéis e indicadores do hospital.',
+        'description' => 'Painéis e indicadores',
         'icon' => 'layout-dashboard',
         'prefix' => 'dashboards',
         'provider' => DashboardsServiceProvider::class,

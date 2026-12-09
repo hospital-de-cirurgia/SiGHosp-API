@@ -51,6 +51,28 @@ class User extends Authenticatable implements CanResetPasswordContract
     }
 
     /**
+     * Formulários que o usuário enxerga no módulo Formulários (`form_user`).
+     *
+     * @return BelongsToMany<\Modules\Formularios\Models\Form, $this>
+     */
+    public function forms(): BelongsToMany
+    {
+        return $this->belongsToMany(\Modules\Formularios\Models\Form::class, 'form_user')->withTimestamps();
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function formIds(): array
+    {
+        if ($this->relationLoaded('forms')) {
+            return $this->forms->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        }
+
+        return $this->forms()->pluck('forms.id')->map(fn ($id) => (int) $id)->values()->all();
+    }
+
+    /**
      * @return array<int, string>
      */
     public function moduleIds(): array

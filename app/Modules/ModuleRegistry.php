@@ -33,7 +33,14 @@ class ModuleRegistry
     public function accessibleBy(User $user): array
     {
         $granted = $user->moduleIds();
+        if ($user->isAdmin()) {
+            $granted[] = 'admin';
+        }
 
-        return array_filter($this->enabled(), fn (array $module, string $id) => in_array($id, $granted, true), ARRAY_FILTER_USE_BOTH);
+        return array_filter(
+            $this->enabled(),
+            fn (array $module, string $id) => in_array($id, array_values(array_unique($granted)), true),
+            ARRAY_FILTER_USE_BOTH,
+        );
     }
 }

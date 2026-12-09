@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\DomainException;
+use App\Http\Middleware\EnsureAdministrator;
 use App\Http\Middleware\EnsureModuleAccess;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
@@ -24,6 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'module' => EnsureModuleAccess::class,
+            'admin' => EnsureAdministrator::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

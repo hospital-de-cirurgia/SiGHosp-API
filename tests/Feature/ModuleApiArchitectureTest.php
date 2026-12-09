@@ -23,6 +23,8 @@ class ModuleApiArchitectureTest extends TestCase
             '/api/v1/formularios/sectors',
             '/api/v1/dashboards',
             '/api/v1/dashboards/overview',
+            '/api/v1/admin/users',
+            '/api/v1/admin/meta',
         ] as $uri) {
             $this->getJson($uri)->assertUnauthorized();
         }
