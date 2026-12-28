@@ -33,6 +33,9 @@ class StoreUserRequest extends FormRequest
             'role' => ['required', 'string', Rule::in([Role::ADMIN, Role::OPERATOR])],
             'modules' => ['required', 'array'],
             'modules.*' => ['string', Rule::in($moduleIds)],
+            'sector_id' => ['required', 'integer', Rule::exists('sectors', 'id')->where('active', true)],
+            'managed_sector_ids' => ['sometimes', 'array'],
+            'managed_sector_ids.*' => ['integer', 'distinct', Rule::exists('sectors', 'id')->where('active', true)],
             'form_ids' => ['sometimes', 'array'],
             'form_ids.*' => ['integer', 'distinct', Rule::exists('forms', 'id')->whereNull('deleted_at')],
         ];

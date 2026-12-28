@@ -5,6 +5,8 @@ namespace Tests\Feature\Admin;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Modules\Formularios\Models\Form;
+use Modules\Formularios\Models\Sector;
 use Tests\TestCase;
 
 class AdminUsersApiTest extends TestCase
@@ -39,6 +41,7 @@ class AdminUsersApiTest extends TestCase
                 'username' => 'ana.silva',
                 'email' => 'ana.silva@example.com',
                 'password' => 'senha-segura',
+                'sector_id' => Sector::query()->create(['name' => 'UNIDADE A', 'active' => true])->id,
                 'role' => Role::OPERATOR,
                 'modules' => ['formularios'],
             ])
@@ -58,12 +61,12 @@ class AdminUsersApiTest extends TestCase
         $admin = User::factory()->create();
         $admin->assignRole(Role::ADMIN);
 
-        $formA = \Modules\Formularios\Models\Form::query()->create([
+        $formA = Form::query()->create([
             'name' => 'Checklist A',
             'active' => true,
             'created_by' => $admin->id,
         ]);
-        $formB = \Modules\Formularios\Models\Form::query()->create([
+        $formB = Form::query()->create([
             'name' => 'Checklist B',
             'active' => true,
             'created_by' => $admin->id,
@@ -74,6 +77,7 @@ class AdminUsersApiTest extends TestCase
                 'name' => 'Bruno Costa',
                 'username' => 'bruno.costa',
                 'password' => 'senha-segura',
+                'sector_id' => Sector::query()->create(['name' => 'UNIDADE A', 'active' => true])->id,
                 'role' => Role::OPERATOR,
                 'modules' => ['formularios'],
                 'form_ids' => [$formA->id],

@@ -10,9 +10,9 @@ use Illuminate\Support\Str;
 class LoginService
 {
     /**
-     * @return array{token: string, user: User}
+     * @return array{token: string, user: User, installation: ?string}
      */
-    public function handle(string $username, string $password): array
+    public function handle(string $username, string $password, bool $android = false, ?string $installation = null): array
     {
         $username = Str::lower(trim($username));
         $user = User::query()->whereRaw('LOWER(username) = ?', [$username])->first();
@@ -21,10 +21,15 @@ class LoginService
             throw new DomainException('Usuário ou senha incorretos.', 422);
         }
 
-        $user->tokens()->where('name', 'web')->delete();
+        $installation = $android ? ($installation ?? (string) Str::uuid()) : null;
+        $name = $android ? 'android:'.hash('sha256', $installation) : 'web';
+        $user->tokens()->where(function ($query) use ($name): void {
+            $query->where('name', $name)->orWhere('expires_at', '<=', now());
+        })->delete();
 
         return [
-            'token' => $user->createToken('web', ['*'], now()->addMinutes((int) config('sanctum.expiration')))->plainTextToken,
+            'installation' => $installation,
+            'token' => $user->createToken($name, ['*'], now()->addMinutes((int) config('sanctum.expiration')))->plainTextToken,
             'user' => $user,
         ];
     }

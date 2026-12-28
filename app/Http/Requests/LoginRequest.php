@@ -16,6 +16,8 @@ class LoginRequest extends FormRequest
         return [
             'username' => ['required', 'string', 'max:255'],
             'password' => ['required', 'string'],
+            'client' => ['sometimes', 'in:android,web'],
+            'installation' => ['nullable', 'uuid'],
         ];
     }
 

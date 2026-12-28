@@ -15,7 +15,7 @@ class AdminUserService
      */
     public function paginate(array $filters): LengthAwarePaginator
     {
-        $query = User::query()->with(['roles', 'modules', 'forms'])->orderBy('name');
+        $query = User::query()->with(['roles', 'modules', 'forms', 'sector', 'managedSectors'])->orderBy('name');
 
         if (! empty($filters['q'])) {
             $term = '%'.mb_strtolower(trim((string) $filters['q'])).'%';
@@ -40,35 +40,38 @@ class AdminUserService
     }
 
     /**
-     * @param  array{name: string, username: string, email?: string|null, password: string, role: string, modules: list<string>, form_ids?: list<int>}  $data
+     * @param  array{name: string, username: string, email?: string|null, password: string, role: string, modules: list<string>, sector_id?: int, managed_sector_ids?: list<int>, form_ids?: list<int>}  $data
      */
     public function create(array $data): User
     {
         return DB::transaction(function () use ($data): User {
             $user = User::query()->create([
-                'name' => $data['name'],
+                'name' => $data['name'], 'sector_id' => $data['sector_id'],
                 'username' => $data['username'],
                 'email' => $data['email'] ?? null,
                 'password' => $data['password'],
             ]);
 
             $this->syncAccess($user, $data['role'], $data['modules']);
+            if (array_key_exists('managed_sector_ids', $data)) {
+                $user->managedSectors()->sync($data['managed_sector_ids']);
+            }
             if (array_key_exists('form_ids', $data)) {
                 $this->syncForms($user, $data['form_ids']);
             }
 
-            return $user->fresh(['roles', 'modules', 'forms']) ?? $user;
+            return $user->fresh(['roles', 'modules', 'forms', 'sector', 'managedSectors']) ?? $user;
         });
     }
 
     /**
-     * @param  array{name?: string, username?: string, email?: string|null, password?: string|null, role?: string, modules?: list<string>, form_ids?: list<int>}  $data
+     * @param  array{name?: string, username?: string, email?: string|null, password?: string|null, role?: string, modules?: list<string>, sector_id?: int, managed_sector_ids?: list<int>, form_ids?: list<int>}  $data
      */
     public function update(User $user, array $data): User
     {
         return DB::transaction(function () use ($user, $data): User {
             $payload = [];
-            foreach (['name', 'username', 'email'] as $field) {
+            foreach (['name', 'username', 'email', 'sector_id'] as $field) {
                 if (array_key_exists($field, $data)) {
                     $payload[$field] = $data[$field];
                 }
@@ -86,13 +89,16 @@ class AdminUserService
                 $this->syncAccess($user, $role, $modules);
             }
 
+            if (array_key_exists('managed_sector_ids', $data)) {
+                $user->managedSectors()->sync($data['managed_sector_ids']);
+            }
             if (array_key_exists('form_ids', $data)) {
                 $this->syncForms($user, $data['form_ids']);
             }
 
             $user->forgetPermissionCache();
 
-            return $user->fresh(['roles', 'modules', 'forms']) ?? $user;
+            return $user->fresh(['roles', 'modules', 'forms', 'sector', 'managedSectors']) ?? $user;
         });
     }
 

@@ -37,7 +37,7 @@ class UserController extends Controller
     public function show(User $user)
     {
         abort_unless(request()->user()?->isAdmin(), 403);
-        $user->load(['roles', 'modules', 'forms']);
+        $user->load(['roles', 'modules', 'forms', 'sector', 'managedSectors']);
 
         return response()->json(['data' => new AdminUserResource($user)]);
     }

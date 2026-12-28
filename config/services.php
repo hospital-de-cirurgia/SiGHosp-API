@@ -14,6 +14,11 @@ return [
     |
     */
 
+    'expo' => [
+        'token' => env('EXPO_PUSH_ACCESS_TOKEN'),
+        'enabled' => env('EXPO_PUSH_ENABLED', false),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

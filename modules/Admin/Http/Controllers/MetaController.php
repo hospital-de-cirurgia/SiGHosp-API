@@ -8,6 +8,7 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Modules\ModuleRegistry;
 use Modules\Formularios\Models\Form;
+use Modules\Formularios\Models\Sector;
 
 class MetaController extends Controller
 {
@@ -47,6 +48,7 @@ class MetaController extends Controller
                     ])
                     ->values()
                     ->all(),
+                'sectors' => Sector::query()->orderBy('name')->get(['id', 'name', 'active']),
                 'forms' => $forms->map(fn (Form $form): array => [
                     'id' => (int) $form->id,
                     'name' => $form->name,

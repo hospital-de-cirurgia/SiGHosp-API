@@ -2,19 +2,23 @@
 
 namespace App\Models;
 
+use App\Auth\Permissions;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\Passwords\CanResetPassword;
 use Illuminate\Contracts\Auth\CanResetPassword as CanResetPasswordContract;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
+use Modules\Formularios\Models\Form;
+use Modules\Formularios\Models\Sector;
 
-#[Fillable(['name', 'username', 'email', 'password', 'external_reference'])]
+#[Fillable(['name', 'username', 'email', 'password', 'external_reference', 'sector_id'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements CanResetPasswordContract
 {
@@ -40,6 +44,16 @@ class User extends Authenticatable implements CanResetPasswordContract
         ];
     }
 
+    public function sector(): BelongsTo
+    {
+        return $this->belongsTo(Sector::class);
+    }
+
+    public function managedSectors(): BelongsToMany
+    {
+        return $this->belongsToMany(Sector::class, 'sector_managers');
+    }
+
     public function modules(): HasMany
     {
         return $this->hasMany(UserModule::class);
@@ -53,11 +67,11 @@ class User extends Authenticatable implements CanResetPasswordContract
     /**
      * Formulários que o usuário enxerga no módulo Formulários (`form_user`).
      *
-     * @return BelongsToMany<\Modules\Formularios\Models\Form, $this>
+     * @return BelongsToMany<Form, $this>
      */
     public function forms(): BelongsToMany
     {
-        return $this->belongsToMany(\Modules\Formularios\Models\Form::class, 'form_user')->withTimestamps();
+        return $this->belongsToMany(Form::class, 'form_user')->withTimestamps();
     }
 
     /**
@@ -120,7 +134,7 @@ class User extends Authenticatable implements CanResetPasswordContract
         }
 
         if ($this->isAdmin()) {
-            return $this->permissionKeyCache = \App\Auth\Permissions::all();
+            return $this->permissionKeyCache = Permissions::all();
         }
 
         return $this->permissionKeyCache = $this->roles()
