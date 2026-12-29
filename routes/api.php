@@ -19,7 +19,7 @@ Route::prefix('v1')->group(function () {
     Route::post('/auth/reset-password', ResetPasswordController::class)->middleware('throttle:5,1');
 
     Route::middleware(['auth:sanctum'])->group(function () {
-        Route::middleware('throttle:module-api')->controller(InboxController::class)->group(function (): void {
+        Route::middleware('throttle:inbox')->controller(InboxController::class)->group(function (): void {
             Route::get('/notifications', 'index');
             Route::get('/notifications/unread', 'unread');
             Route::put('/notifications/read-all', 'readAll');

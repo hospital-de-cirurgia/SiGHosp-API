@@ -9,12 +9,17 @@ class DashboardPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->canAccessModule('dashboards');
+        return $user->loadMissing('modules')->modules->contains('module', 'dashboards');
     }
 
     public function view(User $user, Dashboard $dashboard): bool
     {
         return $this->viewAny($user) && $dashboard->isVisibleTo($user);
+    }
+
+    public function publishIndicators(User $user, Dashboard $dashboard): bool
+    {
+        return $user->isAdmin() && $this->view($user, $dashboard);
     }
 
     public function export(User $user, Dashboard $dashboard): bool

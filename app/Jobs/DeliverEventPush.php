@@ -10,10 +10,17 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class DeliverEventPush implements ShouldQueue
 {
     use Queueable;
+
+    /** Eventos cujo texto não expõe dados sensíveis e pode ir direto no push. */
+    private const PUBLIC_PUSH_CODES = [
+        'dashboards.indicators_ready',
+        'dashboards.indicators_corrected',
+    ];
 
     public function __construct(public readonly int $deliveryId) {}
 
@@ -30,24 +37,35 @@ class DeliverEventPush implements ShouldQueue
             return;
         }
         $item = DB::table('notification_deliveries as n')->join('event_recipients as r', 'r.id', '=', 'n.recipient_id')
+            ->join('hospital_events as e', 'e.id', '=', 'r.event_id')
+            ->join('event_types as t', 't.id', '=', 'e.event_type_id')
             ->join('push_devices as d', function ($join): void {
                 $join->on('d.id', '=', 'n.device_id')->on('d.user_id', '=', 'r.user_id');
             })
-            ->join('personal_access_tokens as s', 's.id', '=', 'd.access_token_id')
-            ->where('n.id', $this->deliveryId)->where('s.expires_at', '>', now())
-            ->where('s.created_at', '>', now()->subMinutes(config('sanctum.expiration')))
-            ->first(['d.token', 'n.device_id', 'n.status', 'n.ticket', 'n.attempts', 'n.created_at']);
+            ->where('n.id', $this->deliveryId)->where('d.last_seen_at', '>', EventPublisher::activeDevicesSince())
+            ->first(['d.token', 'd.platform', 'd.version_code', 'e.action', 'e.title', 'e.body', 'e.status as publication_status', 't.code', 'n.device_id', 'n.status', 'n.ticket', 'n.attempts', 'n.created_at']);
         if (! $item || $item->attempts > 5 || $item->created_at < now()->subHours(22)->toDateTimeString()) {
             $this->finish('failed');
 
             return;
         }
         $receipt = $item->status === 'receipt';
+        $action = $item->action ? json_decode($item->action, true, flags: JSON_THROW_ON_ERROR) : null;
+        if (! $receipt && ($action['screen'] ?? null) === 'app_update'
+            && ($item->publication_status === 'withdrawn' || $item->platform !== $action['platform']
+                || $item->version_code === null || $item->version_code >= $action['version_code'])) {
+            $this->finish('cancelled');
+
+            return;
+        }
         $path = $receipt ? 'getReceipts' : 'send';
+        $public = in_array($item->code, self::PUBLIC_PUSH_CODES, true);
+        $title = $public && filled($item->title) ? Str::limit($item->title, 140, '') : 'SIGHosp';
+        $body = $public && filled($item->body) ? Str::limit($item->body, 240) : 'Há um aviso novo. Toque para ler.';
         $payload = $receipt ? ['ids' => [$item->ticket]] : [[
             'to' => Crypt::decryptString($item->token),
-            'title' => 'SIGHosp',
-            'body' => 'Há um novo comunicado. Abra o aplicativo para consultar.',
+            'title' => $title,
+            'body' => $body,
             'data' => ['screen' => 'inbox'],
             'channelId' => 'events', 'ttl' => 3600,
         ]];

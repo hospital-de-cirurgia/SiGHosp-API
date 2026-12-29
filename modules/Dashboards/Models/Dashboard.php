@@ -21,7 +21,7 @@ class Dashboard extends Model
 
     protected function casts(): array
     {
-        return ['active' => 'boolean'];
+        return ['active' => 'boolean', 'notification_user_ids' => 'array'];
     }
 
     public function forms(): BelongsToMany

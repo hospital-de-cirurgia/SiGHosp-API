@@ -2,18 +2,34 @@
 
 namespace App\Service\V1;
 
+use App\Events\InboxChanged;
 use App\Models\HospitalEvent;
 use App\Models\User;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class EventPublisher
 {
+    /** Aparelho que não abre o app há mais que isso deixa de receber push. */
+    public const DEVICE_DAYS = 30;
+
+    public static function manualTypes(): Builder
+    {
+        return DB::table('event_types')->whereNull('code')->where('enabled', true);
+    }
+
     public static function pushEnabled(): bool
     {
         return config('services.expo.enabled') && filled(config('services.expo.token'));
+    }
+
+    public static function activeDevicesSince(): Carbon
+    {
+        return now()->subDays(self::DEVICE_DAYS);
     }
 
     /** @return Collection<int,User> */
@@ -66,7 +82,7 @@ class EventPublisher
                 if ($event->status !== 'scheduled' || ! $event->scheduled_at?->isPast()) {
                     return;
                 }
-                if (! User::find($event->updated_by)?->isAdmin() || ! config('modules.admin.enabled')) {
+                if (! User::find($event->updated_by)?->canManageCommunications()) {
                     $this->reopen($event);
 
                     return;
@@ -74,6 +90,14 @@ class EventPublisher
             } else {
                 abort_unless($event->status === 'draft', 409, 'Este evento já foi processado.');
                 $event->updated_by = $actor->id;
+            }
+            if (! self::manualTypes()->where('id', $event->event_type_id)->exists()) {
+                if ($actor) {
+                    throw ValidationException::withMessages(['event_type_id' => 'Selecione um tipo de comunicado ativo.']);
+                }
+                $this->reopen($event);
+
+                return;
             }
             $people = $this->recipients($event);
             if ($actor && $signature !== $this->signature($event, $people)) {
@@ -95,21 +119,63 @@ class EventPublisher
 
                 return;
             }
-            $event->published_at = now();
-            $event->status = 'published';
-            $event->save();
-            foreach ($people->chunk(400) as $chunk) {
-                DB::table('event_recipients')->insert($chunk->map(fn (User $user) => ['user_id' => $user->id, 'event_id' => $id])->values()->all());
-            }
-            if ($event->push) {
-                $now = now();
-                $targets = DB::table('event_recipients as r')->join('push_devices as d', 'd.user_id', '=', 'r.user_id')
-                    ->where('r.event_id', $id)->select(['r.id', 'd.id as device_id'])->orderBy('r.id')->orderBy('d.id');
-                $targets->chunk(100, function ($rows) use ($now): void {
-                    DB::table('notification_deliveries')->insert($rows->map(fn ($row) => ['recipient_id' => $row->id, 'device_id' => $row->device_id, 'next_at' => $now, 'created_at' => $now, 'updated_at' => $now])->all());
-                });
-            }
+            $this->deliver($event, $people->pluck('id'));
         });
+    }
+
+    /**
+     * Os módulos selecionam o público e disparam o evento na transação de origem.
+     *
+     * @param  Collection<int,int>  $userIds
+     * @param  array<string,string>  $variables
+     * @param  array<string,int|string>  $action
+     */
+    public function automatic(string $code, string $source, User $actor, Collection $userIds, array $variables, array $action, ?string $month = null, ?Builder $devices = null): void
+    {
+        $type = DB::table('event_types')->where('code', $code)->firstOrFail();
+        $key = $code.':'.$source;
+        if (! $type->enabled || $userIds->isEmpty() || HospitalEvent::where('source_key', $key)->exists()) {
+            return;
+        }
+
+        $event = new HospitalEvent;
+        $event->event_type_id = $type->id;
+        $event->source_key = $key;
+        $event->action = $action;
+        $event->title = Str::limit(strtr($type->title_template, $variables), 140, '');
+        $event->body = Str::limit(strtr($type->body_template, $variables), 3000, '');
+        $event->created_by = $event->updated_by = $actor->id;
+        $event->month = $month;
+        $event->audience = 'automatic';
+        $event->target_ids = [];
+        $event->push = $type->push && self::pushEnabled();
+        $this->deliver($event, $userIds->unique()->values(), $devices);
+    }
+
+    /** @param Collection<int,int> $userIds */
+    private function deliver(HospitalEvent $event, Collection $userIds, ?Builder $devices = null): void
+    {
+        $event->published_at = now();
+        $event->status = 'published';
+        $event->save();
+
+        foreach ($userIds->chunk(400) as $chunk) {
+            DB::table('event_recipients')->insert($chunk->map(fn (int $id): array => ['user_id' => $id, 'event_id' => $event->id])->values()->all());
+        }
+
+        if ($event->push) {
+            $now = now();
+            $targets = DB::table('event_recipients as r')->join('push_devices as d', 'd.user_id', '=', 'r.user_id')
+                ->where('r.event_id', $event->id)->where('d.last_seen_at', '>', self::activeDevicesSince())
+                ->select(['r.id', 'd.id as device_id'])->orderBy('r.id')->orderBy('d.id');
+            if ($devices) {
+                $targets->whereIn('d.id', $devices);
+            }
+            $targets->chunk(100, function (Collection $rows) use ($now): void {
+                DB::table('notification_deliveries')->insert($rows->map(fn (object $row): array => ['recipient_id' => $row->id, 'device_id' => $row->device_id, 'next_at' => $now, 'created_at' => $now, 'updated_at' => $now])->all());
+            });
+        }
+        DB::afterCommit(fn () => InboxChanged::notify($userIds));
     }
 
     public function cancel(int $id, User $actor, int $version): void

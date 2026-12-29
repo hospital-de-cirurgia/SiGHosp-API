@@ -1,9 +1,9 @@
 <?php
 
 use Modules\Admin\Providers\AdminServiceProvider;
+use Modules\Comunicacao\Providers\ComunicacaoServiceProvider;
 use Modules\Dashboards\Providers\DashboardsServiceProvider;
 use Modules\Formularios\Providers\FormulariosServiceProvider;
-
 
 return [
     'admin' => [
@@ -13,6 +13,14 @@ return [
         'prefix' => 'admin',
         'provider' => AdminServiceProvider::class,
         'enabled' => (bool) env('MODULE_ADMIN_ENABLED', true),
+    ],
+    'comunicacao' => [
+        'name' => 'Comunicação',
+        'description' => 'Comunicados, envios e eventos automáticos',
+        'icon' => 'bell',
+        'prefix' => 'comunicacao',
+        'provider' => ComunicacaoServiceProvider::class,
+        'enabled' => (bool) env('MODULE_COMUNICACAO_ENABLED', true),
     ],
     'formularios' => [
         'name' => 'Formulários',

@@ -4,24 +4,23 @@ namespace App\Http\Requests;
 
 use App\Service\V1\EventPublisher;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class SaveEventRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return (bool) $this->user()?->isAdmin();
+        return (bool) $this->user()?->canManageCommunications();
     }
 
     public function rules(): array
     {
         $all = $this->input('audience') === 'all';
-        $month = is_numeric($this->input('event_type_id')) && DB::table('event_types')->where('id', (int) $this->input('event_type_id'))->value('requires_month');
+        $month = is_numeric($this->input('event_type_id')) && EventPublisher::manualTypes()->where('id', (int) $this->input('event_type_id'))->value('requires_month');
 
         return [
             'version' => [$this->isMethod('put') ? 'required' : 'sometimes', 'integer', 'min:1'],
-            'event_type_id' => ['required', 'integer', 'exists:event_types,id'],
+            'event_type_id' => ['required', 'integer', Rule::exists('event_types', 'id')->whereNull('code')->where('enabled', true)],
             'title' => ['required', 'string', 'max:140'],
             'body' => ['required', 'string', 'max:3000'],
             'month' => [Rule::requiredIf((bool) $month), 'nullable', 'date_format:Y-m'],
@@ -38,6 +37,6 @@ class SaveEventRequest extends FormRequest
 
     public function messages(): array
     {
-        return ['month.required' => 'Informe a competência do fechamento.', 'target_ids.min' => 'Selecione pelo menos um destinatário ou setor.'];
+        return ['month.required' => 'Informe a competência do comunicado.', 'target_ids.min' => 'Selecione pelo menos um destinatário ou setor.'];
     }
 }

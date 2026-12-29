@@ -12,6 +12,7 @@ class DashboardResource extends JsonResource
         return [
             'id' => $this->id,
             'name' => $this->name,
+            'can_publish_indicators' => $request->user()->can('publishIndicators', $this->resource),
             'description' => $this->description,
             'forms' => $this->whenLoaded('forms', fn () => $this->forms->map(fn ($form) => [
                 'id' => $form->id,

@@ -32,7 +32,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Gate::before(function (User $user, string $ability) {
-            return $user->isAdmin() ? true : null;
+            return $ability !== 'publishIndicators' && $user->isAdmin() ? true : null;
         });
 
         $this->configureRateLimiting();
@@ -50,6 +50,8 @@ class AppServiceProvider extends ServiceProvider
     private function configureRateLimiting(): void
     {
         RateLimiter::for('module-api', fn (Request $request) => Limit::perMinute(180)->by('module|'.$request->user()->id));
+        // Separado dos módulos: o uso intenso de um módulo não pode bloquear a caixa de entrada.
+        RateLimiter::for('inbox', fn (Request $request) => Limit::perMinute(60)->by('inbox|'.$request->user()->id));
         RateLimiter::for('dashboard-pdf', fn (Request $request) => Limit::perMinute(6)->by('pdf|'.$request->user()->id));
         RateLimiter::for('dashboard-tabs', function (Request $request) {
             $limits = [Limit::perMinute(60)->by('tabs|'.$request->user()->id)];

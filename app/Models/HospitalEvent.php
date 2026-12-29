@@ -10,6 +10,6 @@ class HospitalEvent extends Model
 {
     protected function casts(): array
     {
-        return ['push' => 'boolean', 'target_ids' => 'array', 'scheduled_at' => 'datetime', 'published_at' => 'datetime', 'version' => 'integer'];
+        return ['action' => 'array', 'push' => 'boolean', 'target_ids' => 'array', 'scheduled_at' => 'datetime', 'published_at' => 'datetime', 'version' => 'integer'];
     }
 }

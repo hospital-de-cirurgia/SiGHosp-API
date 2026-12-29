@@ -252,7 +252,7 @@ final class Conformity
      */
     public static function answerRollup(array $formIds, CarbonInterface $from, CarbonInterface $to, array $columns = [], ?array $sectorIds = null): Builder
     {
-        $query = self::classifiedAnswers(self::evaluations($formIds, $from, $to), $columns);
+        $query = self::classifiedAnswers(self::evaluations($formIds, $from, $to), $columns, $formIds);
 
         if ($sectorIds !== null) {
             $query->whereIn('evaluations.sector_id', $sectorIds);
@@ -279,8 +279,11 @@ final class Conformity
             return null;
         }
 
-        $row = self::classifiedAnswers(DB::table('evaluations')->where('evaluations.id', $evaluation->id)
-            ->whereNull('evaluations.deleted_at'))->first();
+        $row = self::classifiedAnswers(
+            DB::table('evaluations')->where('evaluations.id', $evaluation->id)->whereNull('evaluations.deleted_at'),
+            [],
+            [(int) $evaluation->form_id],
+        )->first();
 
         return self::withRate([
             'yes' => (int) ($row->yes ?? 0),
@@ -289,12 +292,13 @@ final class Conformity
         ]);
     }
 
-    /** @param array<int, string> $columns */
-    private static function classifiedAnswers(Builder $evaluations, array $columns = []): Builder
+    /**
+     * @param  array<int, string>  $columns
+     * @param  array<int, int>  $formIds
+     */
+    private static function classifiedAnswers(Builder $evaluations, array $columns = [], array $formIds = []): Builder
     {
-        $tone = 'CASE WHEN indicator_questions.generates_indicator IS NULL THEN answers.tone
-            WHEN indicator_questions.generates_indicator = TRUE THEN indicator_options.indicator_tone
-            ELSE NULL END';
+        $tone = self::indicatorToneCaseSql($formIds);
         $yes = AnswerTone::countSql('yes', $tone);
         $no = AnswerTone::countSql('no', $tone);
         $na = AnswerTone::countSql('na', $tone);
@@ -305,18 +309,72 @@ final class Conformity
 
         return $evaluations
             ->join('answers', 'answers.evaluation_id', '=', 'evaluations.id')
-            ->leftJoin('questions as indicator_questions', 'indicator_questions.id', '=', 'answers.question_id')
-            ->leftJoin('question_options as indicator_options', function ($join): void {
-                $join->on('indicator_options.id', '=', DB::raw('(
-                    SELECT MIN(matching_options.id)
-                    FROM question_options AS matching_options
-                    WHERE matching_options.question_id = answers.question_id
-                      AND TRIM(matching_options.label) = TRIM(answers.value)
-                      AND matching_options.indicator_tone IS NOT NULL
-                )'))->where('indicator_questions.generates_indicator', true);
-            })
             ->selectRaw($select);
+    }
 
+    /**
+     * Resolve o tom apenas pelas colunas de `answers` (mantendo o índice de cobertura
+     * `answers_eval_question_tone` quando nenhum formulário do escopo tem `generates_indicator = TRUE`).
+     *
+     * @param  array<int, int>  $formIds
+     */
+    private static function indicatorToneCaseSql(array $formIds): string
+    {
+        $disabledQuery = DB::table('questions')->where('generates_indicator', false);
+        $optionsQuery = DB::table('question_options as qo')
+            ->join('questions as q', 'q.id', '=', 'qo.question_id')
+            ->where('q.generates_indicator', true)
+            ->whereNotNull('qo.indicator_tone')
+            ->orderBy('qo.id');
+
+        if ($formIds !== []) {
+            $disabledQuery->whereIn('form_id', $formIds);
+            $optionsQuery->whereIn('q.form_id', $formIds);
+        }
+
+        $disabledIds = $disabledQuery->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $enabledIdsQuery = DB::table('questions')->where('generates_indicator', true);
+        if ($formIds !== []) {
+            $enabledIdsQuery->whereIn('form_id', $formIds);
+        }
+        $enabledIds = $enabledIdsQuery->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        if ($disabledIds === [] && $enabledIds === []) {
+            return 'answers.tone';
+        }
+
+        $whens = [];
+        $pdo = DB::connection()->getPdo();
+        if ($enabledIds !== []) {
+            $options = $optionsQuery->get(['qo.question_id', 'qo.label', 'qo.indicator_tone']);
+            $seen = [];
+            foreach ($options as $option) {
+                $label = trim((string) $option->label);
+                $dedupeKey = $option->question_id."\0".$label;
+                if (isset($seen[$dedupeKey])) {
+                    continue;
+                }
+                $seen[$dedupeKey] = true;
+                $qid = (int) $option->question_id;
+                $whens[] = 'WHEN answers.question_id = '.$qid
+                    .' AND TRIM(answers.value) = '.$pdo->quote($label)
+                    .' THEN '.$pdo->quote((string) $option->indicator_tone);
+            }
+            $excluded = array_merge($disabledIds, $enabledIds);
+        } else {
+            $excluded = $disabledIds;
+        }
+
+        $parts = ['CASE'];
+        if ($whens !== []) {
+            $parts[] = implode(' ', $whens);
+        }
+        if ($excluded !== []) {
+            $parts[] = 'WHEN answers.question_id IN ('.implode(',', array_unique($excluded)).') THEN NULL';
+        }
+        $parts[] = 'ELSE answers.tone END';
+
+        return implode(' ', $parts);
     }
 
     /**

@@ -35,6 +35,7 @@ class ModuleRegistry
         $granted = $user->moduleIds();
         if ($user->isAdmin()) {
             $granted[] = 'admin';
+            $granted[] = 'comunicacao';
         }
 
         return array_filter(

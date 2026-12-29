@@ -56,16 +56,18 @@ final class SectorHistoryTab implements TabType
         // Higiene (form com data auditoria) entra no mês da auditoria, como no BI.
         $byMonth = [];
         $byGoalMonth = [];
-        $auditFields = EvaluationPeriod::auditFieldIds(array_values(array_unique([...$formIds, ...$overallFormIds])));
+        $overallAuditFields = EvaluationPeriod::auditFieldIds($overallFormIds);
+        $overallMonth = 'DATE_FORMAT('.EvaluationPeriod::dateSql($overallAuditFields).", '%Y-%m')";
+        $auditFields = EvaluationPeriod::auditFieldIds($formIds);
         $month = 'DATE_FORMAT('.EvaluationPeriod::dateSql($auditFields).", '%Y-%m')";
         if ($scopeIds !== []) {
             if ($overallFormIds !== []) {
-                $rollup = Conformity::answerRollup($overallFormIds, $utc($historyStart), $utc($refEnd), ["{$month} AS ym"], $scopeIds);
+                $rollup = Conformity::answerRollup($overallFormIds, $utc($historyStart), $utc($refEnd), ["{$overallMonth} AS ym"], $scopeIds);
                 if ($excludedQuestions !== []) {
                     $rollup->whereNotIn('answers.question_id', $excludedQuestions);
                 }
                 $rollup
-                    ->groupByRaw($month)
+                    ->groupByRaw($overallMonth)
                     ->get()
                     ->each(function ($row) use (&$byMonth) {
                         $byMonth[$row->ym] = Conformity::add(Conformity::EMPTY, $row);
@@ -73,19 +75,35 @@ final class SectorHistoryTab implements TabType
             }
 
             if ($groupOf !== []) {
-                Conformity::answers($formIds, array_keys($groupOf), $utc($historyStart), $utc($refEnd), ["{$month} AS ym", 'answers.question_id'])
-                    ->whereIn('evaluations.sector_id', $scopeIds)
-                    ->groupByRaw($month)
-                    ->groupBy('answers.question_id')
-                    ->get()
-                    ->each(function ($row) use (&$byGoalMonth, $groupOf) {
-                        $key = $groupOf[(int) $row->question_id] ?? null;
-                        if ($key === null) {
-                            return;
-                        }
-                        $ym = (string) $row->ym;
-                        $byGoalMonth[$key][$ym] = Conformity::add($byGoalMonth[$key][$ym] ?? Conformity::EMPTY, $row);
-                    });
+                $questionIds = array_keys($groupOf);
+                $createdFormIds = array_values(array_diff($formIds, array_keys($auditFields)));
+                $auditFormIds = array_values(array_intersect($formIds, array_keys($auditFields)));
+                $accumulate = function ($row) use (&$byGoalMonth, $groupOf): void {
+                    $key = $groupOf[(int) $row->question_id] ?? null;
+                    if ($key === null) {
+                        return;
+                    }
+                    $ym = (string) $row->ym;
+                    $byGoalMonth[$key][$ym] = Conformity::add($byGoalMonth[$key][$ym] ?? Conformity::EMPTY, $row);
+                };
+
+                // Separar forms por tipo de data elimina o OR no WHERE e as subqueries correlacionadas em EIV.
+                if ($createdFormIds !== []) {
+                    $createdMonth = "DATE_FORMAT(DATE(CONVERT_TZ(evaluations.created_at, '+00:00', '-03:00')), '%Y-%m')";
+                    Conformity::answers($createdFormIds, $questionIds, $utc($historyStart), $utc($refEnd), ["{$createdMonth} AS ym", 'answers.question_id'])
+                        ->whereIn('evaluations.sector_id', $scopeIds)
+                        ->groupBy('ym', 'answers.question_id')
+                        ->get()
+                        ->each($accumulate);
+                }
+
+                if ($auditFormIds !== []) {
+                    Conformity::answers($auditFormIds, $questionIds, $utc($historyStart), $utc($refEnd), ["{$month} AS ym", 'answers.question_id'])
+                        ->whereIn('evaluations.sector_id', $scopeIds)
+                        ->groupBy('ym', 'answers.question_id')
+                        ->get()
+                        ->each($accumulate);
+                }
             }
         }
 

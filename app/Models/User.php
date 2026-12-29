@@ -99,6 +99,12 @@ class User extends Authenticatable implements CanResetPasswordContract
         return $this->modules()->where('module', $module)->exists();
     }
 
+    public function canManageCommunications(): bool
+    {
+        return (config('modules.admin.enabled') && $this->isAdmin())
+            || (config('modules.comunicacao.enabled') && ($this->isAdmin() || $this->canAccessModule('comunicacao')));
+    }
+
     public function isAdmin(): bool
     {
         if ($this->adminCache !== null) {

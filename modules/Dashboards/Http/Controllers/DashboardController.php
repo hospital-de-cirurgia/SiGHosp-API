@@ -15,7 +15,9 @@ use Modules\Dashboards\Models\Dashboard;
 use Modules\Dashboards\Services\AlaReportService;
 use Modules\Dashboards\Services\DashboardService;
 use Modules\Dashboards\Services\GeralReportService;
+use Modules\Dashboards\Services\IndicatorAnalysisExcelService;
 use Modules\Dashboards\Tabs\GoalsBySectorTab;
+use Modules\Dashboards\Tabs\IndicatorAnalysisTab;
 use Modules\Dashboards\Tabs\SectorHistoryTab;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -71,6 +73,30 @@ class DashboardController extends Controller
 
         try {
             return $reports->download($dashboard, $key, $request)
+                ->header('Cache-Control', 'private, no-store');
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public function excel(
+        ExportAlaPdfRequest $request,
+        Dashboard $dashboard,
+        string $key,
+        DashboardService $dashboards,
+        IndicatorAnalysisExcelService $excel,
+    ): Response {
+        $this->authorize('export', $dashboard);
+
+        if ($dashboards->resolveTab($dashboard, $key)->type !== IndicatorAnalysisTab::TYPE) {
+            throw new NotFoundHttpException;
+        }
+
+        $lock = Cache::lock('dashboard.excel.user.'.$request->user()->id, 180);
+        abort_unless($lock->get(), 429, 'Já existe uma planilha sendo gerada. Aguarde e tente novamente.');
+
+        try {
+            return $excel->download($dashboard, $key, $request)
                 ->header('Cache-Control', 'private, no-store');
         } finally {
             $lock->release();

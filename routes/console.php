@@ -27,6 +27,10 @@ Schedule::call(function (): void {
     }
 })->name('events:push')->everyMinute()->withoutOverlapping(5);
 
+Schedule::call(function (): void {
+    DB::table('push_devices')->where('last_seen_at', '<=', EventPublisher::activeDevicesSince())->delete();
+})->name('events:push-devices')->daily();
+
 Artisan::command('module:grant {email} {module}', function (ModuleRegistry $modules, string $email, string $module) {
     if ($modules->find($module) === null) {
         $this->error("Módulo [{$module}] não existe ou está desativado.");

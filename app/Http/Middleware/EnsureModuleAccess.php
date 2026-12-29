@@ -18,7 +18,7 @@ class EnsureModuleAccess
         $user = $request->user();
         $allowed = $user && (
             $user->canAccessModule($module)
-            || ($module === 'admin' && $user->isAdmin())
+            || (in_array($module, ['admin', 'comunicacao'], true) && $user->isAdmin())
         );
         abort_unless($allowed, 403, 'Você não possui acesso a este módulo.');
 
