@@ -3,7 +3,7 @@
 use Modules\Admin\Providers\AdminServiceProvider;
 use Modules\Dashboards\Providers\DashboardsServiceProvider;
 use Modules\Formularios\Providers\FormulariosServiceProvider;
-
+use Modules\Patrimonio\Providers\PatrimonioServiceProvider;
 
 return [
     'admin' => [
@@ -29,5 +29,13 @@ return [
         'prefix' => 'dashboards',
         'provider' => DashboardsServiceProvider::class,
         'enabled' => (bool) env('MODULE_DASHBOARDS_ENABLED', true),
+    ],
+    'patrimonio' => [
+        'name' => 'Patrimônio',
+        'description' => 'Gestão de bens do hospital',
+        'icon' => 'package',
+        'prefix' => 'patrimonio',
+        'provider' => PatrimonioServiceProvider::class,
+        'enabled' => (bool) env('MODULE_PATRIMONIO_ENABLED', true),
     ],
 ];
